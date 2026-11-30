@@ -6,7 +6,9 @@ leader specific.
 
 import json
 import logging
+import threading
 import time
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 from datetime import datetime
 from typing import Any, Optional
 
@@ -70,6 +72,16 @@ _POLICY_SIGNAL_OVERLAY_OPERATIONAL_ERRORS = (
     TimeoutError,
 )
 _NO_STOCKS_TREND_PREFIX = "No stocks found for industry:"
+_TREND_WORKERS = 3
+_TREND_WAIT_SECONDS = 3
+_trend_executor = ThreadPoolExecutor(max_workers=_TREND_WORKERS)
+_trend_lock = threading.Lock()
+_trend_jobs: dict[str, Future[IndustryTrendResponse]] = {}
+_HEALTH_TTL_SECONDS = 120
+_health_executor = ThreadPoolExecutor(max_workers=1)
+_health_lock = threading.Lock()
+_health_job: Future[None] | None = None
+_health_snapshot: tuple[float, dict] | None = None
 
 
 def _is_no_stocks_trend_error(detail: Any) -> bool:
@@ -124,9 +136,7 @@ def _load_policy_signal_overlay() -> tuple[dict[str, Any], Optional[str]]:
         manager = get_alt_data_manager()
         payload = manager.get_alt_signals(category="policy")
     except _POLICY_SIGNAL_OVERLAY_OPERATIONAL_ERRORS as exc:
-        logger.warning(
-            "industry ranking degrade: policy_radar overlay unavailable (%s)", exc
-        )
+        logger.warning("industry ranking degrade: policy_radar overlay unavailable (%s)", exc)
         return {}, None
 
     last_refresh = payload.get("last_refresh") if isinstance(payload, dict) else None
@@ -236,8 +246,7 @@ def get_hot_industries(
     try:
         # 端点级缓存。include_policy_signal 进 cache key，避免污染既有调用方。
         cache_key = (
-            f"hot:v3:{top_n}:{lookback_days}:{sort_by}:{order}"
-            f":policy={int(include_policy_flag)}"
+            f"hot:v3:{top_n}:{lookback_days}:{sort_by}:{order}:policy={int(include_policy_flag)}"
         )
         cached = _get_endpoint_cache(cache_key)
         if cached is not None:
@@ -421,22 +430,45 @@ def import_industry_preferences(
     return IndustryPreferencesResponse(**data)
 
 
-@router.get("/industries/{industry_name}/trend", response_model=IndustryTrendResponse)
+@router.get(
+    "/industries/{industry_name}/trend",
+    response_model=IndustryTrendResponse,
+    responses={503: {"description": "趋势暂未生成且没有可用缓存，稍后可重试"}},
+)
 def get_industry_trend(
     industry_name: str, days: int = Query(30, ge=1, le=90, description="分析周期（天）")
 ) -> IndustryTrendResponse:
-    """
-    获取行业趋势分析
-
-    返回指定行业的详细趋势分析，包括涨幅/跌幅前5的股票。
-    """
+    """获取行业趋势分析，包括涨幅/跌幅前5的股票。使用过期缓存时标记 cache_stale。"""
     cache_key = f"trend:v5:{industry_name}:{days}"
-    try:
-        # 1. 检查有效缓存
+    with _trend_lock:
         cached = _get_endpoint_cache(cache_key)
         if cached is not None:
             return cached
 
+        for key, job in list(_trend_jobs.items()):
+            if job.done():
+                del _trend_jobs[key]
+        job = _trend_jobs.get(cache_key)
+        if job is None and len(_trend_jobs) < _TREND_WORKERS:
+            job = _trend_executor.submit(_build_industry_trend, industry_name, days, cache_key)
+            _trend_jobs[cache_key] = job
+
+    if job is not None and job.done():
+        return job.result()
+    stale = _get_stale_endpoint_cache(cache_key)
+    if stale is not None:
+        return stale.model_copy(update={"cache_stale": True})
+    if job is not None and wait([job], timeout=_TREND_WAIT_SECONDS).done:
+        return job.result()
+    raise AppException(
+        status_code=503,
+        error_code="INDUSTRY_TREND_PENDING",
+        message="行业数据源响应较慢，暂无可用缓存，请稍后刷新。",
+    )
+
+
+def _build_industry_trend(industry_name: str, days: int, cache_key: str) -> IndustryTrendResponse:
+    try:
         analyzer = get_industry_analyzer()
         trend_data = analyzer.get_industry_trend(industry_name, days=days)
         skip_alignment = False
@@ -456,7 +488,9 @@ def get_industry_trend(
                 total_market_cap=trend_data.get("total_market_cap", 0),
                 avg_pe=trend_data.get("avg_pe", 0),
                 industry_volatility=trend_data.get("industry_volatility", 0),
-                industry_volatility_source=trend_data.get("industry_volatility_source", "unavailable"),
+                industry_volatility_source=trend_data.get(
+                    "industry_volatility_source", "unavailable"
+                ),
                 period_days=trend_data.get("period_days", days),
                 period_change_pct=trend_data.get("period_change_pct", 0),
                 period_money_flow=trend_data.get("period_money_flow", 0),
@@ -513,7 +547,7 @@ def get_industry_trend(
                 logger.warning(
                     f"Trend data degraded for {industry_name}, returning healthy stale cache"
                 )
-                return stale
+                return stale.model_copy(update={"cache_stale": True})
 
         # 3. 更新缓存（包含健康数据或只能接受的降级数据）
         _set_endpoint_cache(cache_key, result)
@@ -526,7 +560,7 @@ def get_industry_trend(
         stale = _get_stale_endpoint_cache(cache_key)
         if stale is not None:
             logger.warning(f"Using stale cache for trend: {cache_key}")
-            return stale
+            return stale.model_copy(update={"cache_stale": True})
         raise HTTPException(status_code=500, detail=str(e))
 
 
@@ -745,13 +779,46 @@ def get_industry_network(
 
 @router.get("/health")
 def health_check():
+    """读取行业数据源检查。probe_status 标记 pending、fresh 或 stale。"""
+    global _health_job
+    with _health_lock:
+        if _health_snapshot is not None:
+            captured_at, result = _health_snapshot
+            if time.monotonic() - captured_at < _HEALTH_TTL_SECONDS:
+                return result
+
+        if _health_job is None or _health_job.done():
+            _health_job = _health_executor.submit(_refresh_health_snapshot)
+        if _health_snapshot is not None:
+            return {**result, "probe_status": "stale"}
+
+    return {
+        "status": "checking",
+        "probe_status": "pending",
+        "active_provider": {"name": "待检测", "type": "none"},
+        "data_sources": {},
+        "message": "数据源连接正在后台检查。",
+    }
+
+
+def _refresh_health_snapshot():
+    global _health_snapshot
+    try:
+        result = _probe_industry_health()
+    except Exception:
+        logger.exception("Industry health probe failed")
+        result = {"status": "degraded", "data_sources": {}, "message": "数据源检查失败。"}
+    result.update(probe_status="fresh", checked_at=datetime.now().astimezone().isoformat())
+    with _health_lock:
+        _health_snapshot = time.monotonic(), result
+
+
+def _probe_industry_health():
     """
     行业分析模块健康检查 + 数据源状态
 
     返回当前活跃数据源、能力、连接状态等详细信息
     """
-    import time
-
     try:
         from src.data.providers.akshare_provider import AKSHARE_AVAILABLE
     except Exception:

@@ -3437,7 +3437,7 @@
           "Industry Analysis"
         ],
         "summary": "Get Industry Trend",
-        "description": "获取行业趋势分析\n\n返回指定行业的详细趋势分析，包括涨幅/跌幅前5的股票。",
+        "description": "获取行业趋势分析，包括涨幅/跌幅前5的股票。使用过期缓存时标记 cache_stale。",
         "operationId": "get_industry_trend_industry_industries__industry_name__trend_get",
         "parameters": [
           {
@@ -3474,6 +3474,9 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "趋势暂未生成且没有可用缓存，稍后可重试"
           },
           "422": {
             "description": "Validation Error",
@@ -3737,7 +3740,7 @@
           "Industry Analysis"
         ],
         "summary": "Health Check",
-        "description": "行业分析模块健康检查 + 数据源状态\n\n返回当前活跃数据源、能力、连接状态等详细信息",
+        "description": "读取行业数据源检查。probe_status 标记 pending、fresh 或 stale。",
         "operationId": "health_check_industry_health_get",
         "responses": {
           "200": {
@@ -8844,6 +8847,12 @@
             "type": "array",
             "title": "Trend Series",
             "description": "行业指数趋势序列"
+          },
+          "cache_stale": {
+            "type": "boolean",
+            "title": "Cache Stale",
+            "description": "是否使用过期趋势缓存",
+            "default": false
           },
           "degraded": {
             "type": "boolean",

@@ -233,6 +233,10 @@ const IndustryTrendPanel = ({
                 return;
             }
             if (trendAbortRef.current !== currentAbort) return;
+            if (err.errorCode === 'INDUSTRY_TREND_PENDING') {
+                setError(err.userMessage);
+                return;
+            }
             console.error('Failed to load industry trend:', err);
             setError(err.userMessage || '加载行业趋势失败');
             message.error('加载行业趋势失败');
@@ -906,6 +910,15 @@ const IndustryTrendPanel = ({
             }
             extra={renderPanelActions()}
         >
+            {trendData.cache_stale && (
+                <Alert
+                    type="info"
+                    showIcon
+                    style={{ marginBottom: 16 }}
+                    title="当前显示上次缓存的行业趋势"
+                    description="正在尝试更新数据。可稍后点击刷新。"
+                />
+            )}
             {trendData.degraded && (
                 <Alert
                     type="warning"
