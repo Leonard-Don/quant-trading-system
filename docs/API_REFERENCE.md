@@ -1328,9 +1328,7 @@ surface a green/amber/red data-source dot. ``health_check`` is cached ~60s.
 
 **Get Industry Trend**
 
-获取行业趋势分析
-
-返回指定行业的详细趋势分析，包括涨幅/跌幅前5的股票。
+获取行业趋势分析，包括涨幅/跌幅前5的股票。使用过期缓存时标记 cache_stale。
 
 **请求参数: **
 
@@ -1340,6 +1338,7 @@ surface a green/amber/red data-source dot. ``health_check`` is cached ~60s.
 **响应: **
 
 - **200**: Successful Response
+- **503**: 趋势暂未生成且没有可用缓存，稍后可重试
 - **422**: Validation Error
 
 ---
@@ -1422,9 +1421,7 @@ surface a green/amber/red data-source dot. ``health_check`` is cached ~60s.
 
 **Health Check**
 
-行业分析模块健康检查 + 数据源状态
-
-返回当前活跃数据源、能力、连接状态等详细信息
+读取行业数据源检查。probe_status 标记 pending、fresh 或 stale。
 
 **响应: **
 
@@ -2681,6 +2678,7 @@ surface a green/amber/red data-source dot. ``health_check`` is cached ~60s.
 - `valuation_source` (string): 估值来源
 - `valuation_quality` (string): 估值质量
 - `trend_series` (array): 行业指数趋势序列
+- `cache_stale` (boolean): 是否使用过期趋势缓存
 - `degraded` (boolean): 是否为降级数据
 - `note` (unknown): 降级或补充说明
 - `update_time` (string): 更新时间

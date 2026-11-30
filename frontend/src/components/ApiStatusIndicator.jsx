@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { Popover, Tag, Badge, Space, Tooltip, Spin } from 'antd';
 import {
   ApiOutlined,
@@ -31,13 +31,14 @@ function ApiStatusIndicator() {
   const [healthData, setHealthData] = useState(null);
   const [loading, setLoading] = useState(false);
   const [lastChecked, setLastChecked] = useState(null);
+  const pendingSince = useRef(null);
 
   const fetchStatus = useCallback(async () => {
     setLoading(true);
     try {
       const data = await checkIndustryHealth();
       setHealthData(data);
-      setLastChecked(new Date());
+      setLastChecked(data.checked_at ? new Date(data.checked_at) : null);
     } catch (e) {
       setHealthData({
         status: 'unhealthy',
@@ -45,7 +46,7 @@ function ApiStatusIndicator() {
         data_sources: {},
         message: '无法连接后端服务',
       });
-      setLastChecked(new Date());
+      setLastChecked(null);
     } finally {
       setLoading(false);
     }
@@ -57,12 +58,23 @@ function ApiStatusIndicator() {
     return () => clearInterval(interval);
   }, [fetchStatus]);
 
+  useEffect(() => {
+    if (healthData?.probe_status !== 'pending' && healthData?.probe_status !== 'stale') {
+      pendingSince.current = null;
+      return undefined;
+    }
+    pendingSince.current ??= Date.now();
+    if (Date.now() - pendingSince.current >= 30000) return undefined;
+    const timer = setTimeout(fetchStatus, 4000);
+    return () => clearTimeout(timer);
+  }, [healthData, fetchStatus]);
+
   if (!healthData) {
     return <Spin size="small" aria-label="数据源状态加载中" />;
   }
 
   const activeType = healthData.active_provider?.type || 'none';
-  const isHealthy = healthData.status === 'healthy';
+  const isHealthy = healthData.status === 'healthy' && healthData.probe_status !== 'stale';
   const badgeColor = isHealthy ? '#52c41a' : '#faad14';
 
   const renderSourceCard = (key, source) => {
@@ -155,6 +167,9 @@ function ApiStatusIndicator() {
         renderSourceCard(key, src)
       )}
 
+      {healthData.probe_status === 'pending' && <div>{healthData.message}</div>}
+      {healthData.probe_status === 'stale' && <div>显示上次检查结果，正在重新检测。</div>}
+
       {healthData.sina_fallback_active && (
         <div style={{
           fontSize: 11, color: '#38bdf8', marginTop: 4, padding: '4px 8px',
@@ -225,7 +240,7 @@ function ApiStatusIndicator() {
           <ApiOutlined style={{ fontSize: 13, color: '#94a3b8' }} />
         </Badge>
         <span style={{ fontSize: 12, color: '#94a3b8', fontWeight: 'normal' }}>
-          {activeType === 'sina' ? '数据源: 新浪 + 同花顺' : activeType === 'akshare' ? '数据源: 东方财富' : '数据源: 未知'}
+          {healthData.probe_status === 'pending' ? '数据源检查中' : activeType === 'sina' ? '数据源: 新浪 + 同花顺' : activeType === 'akshare' ? '数据源: 东方财富' : '数据源: 未知'}
         </span>
       </div>
     </Popover>

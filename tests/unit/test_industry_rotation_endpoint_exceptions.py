@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+from threading import Event
+
 import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
 from backend.app.api.v1.endpoints import industry as industry_endpoint
 from backend.app.api.v1.endpoints.industry import rotation as rotation_endpoint
+from backend.app.core.error_handler import register_exception_handlers
 
 
 def _clear_rotation_endpoint_state() -> None:
@@ -175,7 +178,87 @@ def test_industry_trend_preserves_stale_cache_for_runtime_errors(monkeypatch):
         lambda: _RuntimeFailingAnalyzer(),
     )
 
-    assert industry_endpoint.get_industry_trend("银行", days=30) == stale
+    result = industry_endpoint.get_industry_trend("银行", days=30)
+    assert result == stale.model_copy(update={"cache_stale": True})
+    assert stale.cache_stale is False
+
+    # The request may return stale before the background worker finishes.
+    rotation_endpoint._trend_jobs["trend:v5:银行:30"].result(timeout=2)
+
+
+def test_cold_trend_returns_promptly_and_reuses_inflight_result(monkeypatch):
+    _clear_rotation_endpoint_state()
+    app = FastAPI()
+    register_exception_handlers(app)
+    app.include_router(rotation_endpoint.router, prefix="/industry")
+    client = TestClient(app)
+    started = Event()
+    release = Event()
+    calls = []
+
+    class SlowAnalyzer:
+        def get_industry_trend(self, industry_name, days):
+            calls.append(industry_name)
+            started.set()
+            assert release.wait(3)
+            return {"industry_name": industry_name, "stock_count": 25, "update_time": "now"}
+
+    monkeypatch.setattr(rotation_endpoint, "_TREND_WAIT_SECONDS", 0.02)
+    monkeypatch.setattr(industry_endpoint, "get_industry_analyzer", SlowAnalyzer)
+    path = "/industry/industries/半导体/trend"
+    try:
+        first = client.get(path)
+        assert first.status_code == 503
+        assert first.json()["error"]["code"] == "INDUSTRY_TREND_PENDING"
+        assert started.wait(1)
+        assert client.get(path).status_code == 503
+        assert calls == ["半导体"]
+    finally:
+        release.set()
+
+    rotation_endpoint._trend_jobs["trend:v5:半导体:30"].result(timeout=2)
+    fresh = client.get(path)
+    assert fresh.status_code == 200
+    assert fresh.json()["stock_count"] == 25
+    assert fresh.json()["cache_stale"] is False
+
+
+def test_industry_health_refreshes_in_background_and_keeps_snapshot(monkeypatch):
+    client = _client_for_rotation_endpoint()
+    release = Event()
+    started = Event()
+    calls = []
+
+    def probe():
+        calls.append(1)
+        started.set()
+        assert release.wait(3)
+        return {"status": "healthy", "data_sources": {"akshare": {"status": "connected"}}}
+
+    monkeypatch.setattr(rotation_endpoint, "_health_job", None)
+    monkeypatch.setattr(rotation_endpoint, "_health_snapshot", None)
+    monkeypatch.setattr(rotation_endpoint, "_probe_industry_health", probe)
+
+    path = "/industry/health"
+    try:
+        assert client.get(path).json()["probe_status"] == "pending"
+        assert started.wait(1)
+        assert client.get(path).json()["probe_status"] == "pending"
+        assert len(calls) == 1
+    finally:
+        release.set()
+    rotation_endpoint._health_job.result(timeout=2)
+
+    fresh = client.get(path).json()
+    assert fresh["probe_status"] == "fresh"
+    assert fresh["checked_at"]
+    assert fresh["data_sources"]["akshare"]["status"] == "connected"
+    assert len(calls) == 1
+
+    monkeypatch.setattr(rotation_endpoint, "_HEALTH_TTL_SECONDS", 0)
+    assert client.get(path).json() == {**fresh, "probe_status": "stale"}
+    rotation_endpoint._health_job.result(timeout=2)
+    assert len(calls) == 2
 
 
 def test_industry_trend_degrades_when_no_stocks_are_found(monkeypatch):
@@ -447,13 +530,9 @@ def test_hot_industries_without_include_policy_signal_preserves_existing_payload
 
     def _fail_loader() -> tuple[dict[str, object], object]:
         # If this gets called, the opt-in contract is broken.
-        raise AssertionError(
-            "policy_radar loader called for default ranking request"
-        )
+        raise AssertionError("policy_radar loader called for default ranking request")
 
-    monkeypatch.setattr(
-        rotation_endpoint, "_load_policy_signal_overlay", _fail_loader
-    )
+    monkeypatch.setattr(rotation_endpoint, "_load_policy_signal_overlay", _fail_loader)
 
     result = industry_endpoint.get_hot_industries(
         top_n=10,

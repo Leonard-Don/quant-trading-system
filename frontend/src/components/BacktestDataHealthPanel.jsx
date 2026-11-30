@@ -360,7 +360,15 @@ function BacktestDataHealthPanel() {
         />
       ) : null}
 
-      {healthData ? (
+      {healthData?.probe_status === 'pending' ? (
+        <Alert type="info" showIcon title="数据源检查进行中" description="可稍后点击刷新查看结果。" />
+      ) : null}
+
+      {healthData?.probe_status === 'stale' ? (
+        <Alert type="info" showIcon title="显示上次数据源检查结果" description="正在重新检测，可稍后刷新。" />
+      ) : null}
+
+      {healthData && healthData.probe_status !== 'pending' ? (
         <>
           <div className="summary-strip summary-strip--compact backtest-data-health-panel__summary">
             <div className="summary-strip__item">
