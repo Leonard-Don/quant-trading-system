@@ -2,15 +2,13 @@ import { Card, Button, Space, Input, AutoComplete, Tag } from 'antd';
 import { SearchOutlined, SyncOutlined } from '@ant-design/icons';
 
 const RealtimeWorkbenchTools = ({
-  autoCompleteOptions,
+  searchOptions,
   searchSymbol,
   onSearch,
-  onSelectSearch,
+  onViewSymbol,
   onAddSymbol,
-  globalJumpOptions,
-  globalJumpQuery,
-  onGlobalJumpSearch,
-  onGlobalJumpSelect,
+  canViewSymbol,
+  canAddSymbol,
   marketSentiment,
   marketMoodLoading,
   marketMoodError,
@@ -29,65 +27,27 @@ const RealtimeWorkbenchTools = ({
           boxShadow: '0 14px 34px rgba(15, 23, 42, 0.06)',
         }}
       >
-        <div className="realtime-block-title">添加跟踪标的</div>
-        <div className="realtime-block-subtitle">把新增标的与快速跳转合并在同一层，减少从搜索到看盘的路径长度。</div>
-        <div className="realtime-search-grid">
-          <div className="realtime-search-panel">
-            <div className="realtime-search-panel__title">添加跟踪</div>
-            <div className="realtime-search-panel__hint">支持代码、英文名和中文名，添加后会自动进入对应分组。</div>
-            <Space.Compact className="realtime-search-compact" style={{ width: '100%', marginTop: 14 }}>
-              <AutoComplete
-                style={{ flex: 1 }}
-                options={autoCompleteOptions}
-                value={searchSymbol}
-                onChange={onSearch}
-                onSelect={onSelectSearch}
-              >
-                <Input
-                  aria-label="添加跟踪标的搜索"
-                  name="tracked_symbol_search"
-                  autoComplete="off"
-                  placeholder="搜索... (支持指数、美股、A股、ETF、加密货币、债券等)"
-                  prefix={<SearchOutlined />}
-                  allowClear
-                  size="large"
-                  onPressEnter={() => onAddSymbol(searchSymbol)}
-                />
-              </AutoComplete>
-              <Button type="primary" size="large" onClick={() => onAddSymbol(searchSymbol)}>
-                添加
-              </Button>
-            </Space.Compact>
-          </div>
-
-          <div className="realtime-search-panel">
-            <div className="realtime-search-panel__title">全局跳转</div>
-            <div className="realtime-search-panel__hint">输入已跟踪标的可直接切组并打开详情，未跟踪标的则直接加入工作台。</div>
-            <Space.Compact className="realtime-search-compact" style={{ width: '100%', marginTop: 14 }}>
-              <AutoComplete
-                style={{ flex: 1 }}
-                options={globalJumpOptions}
-                value={globalJumpQuery}
-                onChange={onGlobalJumpSearch}
-                onSelect={onGlobalJumpSelect}
-              >
-                <Input
-                  aria-label="全局跳转搜索"
-                  name="global_jump_search"
-                  autoComplete="off"
-                  placeholder="全局搜索并跳转... (例如 600519.SS / AAPL / BTC-USD / 纳指)"
-                  prefix={<SearchOutlined />}
-                  allowClear
-                  size="large"
-                  onPressEnter={() => onGlobalJumpSelect(globalJumpQuery)}
-                />
-              </AutoComplete>
-              <Button size="large" onClick={() => onGlobalJumpSelect(globalJumpQuery)}>
-                跳转
-              </Button>
-            </Space.Compact>
-          </div>
-        </div>
+        <div className="realtime-block-title">搜索标的</div>
+        <Space.Compact className="realtime-search-compact" style={{ width: '100%', marginTop: 14 }}>
+          <AutoComplete
+            style={{ flex: 1, minWidth: 0 }}
+            options={searchOptions}
+            value={searchSymbol}
+            onChange={onSearch}
+          >
+            <Input
+              aria-label="标的搜索"
+              name="symbol_search"
+              autoComplete="off"
+              placeholder="代码或名称，例如 600519.SS、AAPL、纳指"
+              prefix={<SearchOutlined />}
+              allowClear
+              size="large"
+            />
+          </AutoComplete>
+          <Button size="large" disabled={!canViewSymbol} onClick={onViewSymbol}>查看</Button>
+          <Button type="primary" size="large" disabled={!canAddSymbol} onClick={onAddSymbol}>加入</Button>
+        </Space.Compact>
       </Card>
 
       <Card

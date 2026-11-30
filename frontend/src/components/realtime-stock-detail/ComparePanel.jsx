@@ -79,7 +79,7 @@ const ComparePanel = ({
             })}
         </div>
 
-        <div data-testid="detail-compare-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12 }}>
+        <div data-testid="detail-compare-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 220px), 1fr))', gap: 12 }}>
             {compareCards.map((item) => {
                 const isPrimaryCard = item.symbol === displaySymbol;
                 const primaryTextColor = '#f8fafc';

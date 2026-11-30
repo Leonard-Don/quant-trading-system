@@ -96,7 +96,6 @@ const PriceAlerts = lazyWithRetry(() => import('./PriceAlerts'));
 const RealTimePanel = ({ openAlertsSignal = null }) => {
   const messageApi = useSafeMessageApi();
   const [searchSymbol, setSearchSymbol] = useState('');
-  const [globalJumpQuery, setGlobalJumpQuery] = useState('');
   const [isAlertsDrawerVisible, setIsAlertsDrawerVisible] = useState(false);
   const [alertPrefillSymbol, setAlertPrefillSymbol] = useState('');
   const [alertPrefillDraft, setAlertPrefillDraft] = useState(null);
@@ -108,8 +107,6 @@ const RealTimePanel = ({ openAlertsSignal = null }) => {
   // Detail Modal State
   const [isDetailModalVisible, setIsDetailModalVisible] = useState(false);
   const [detailSymbol, setDetailSymbol] = useState(null);
-  const [autoCompleteOptions, setAutoCompleteOptions] = useState([]);
-  const [globalJumpOptions, setGlobalJumpOptions] = useState([]);
   const [isAnomalyExpanded, setIsAnomalyExpanded] = useState(false);
   const [isAlertHistoryExpanded, setIsAlertHistoryExpanded] = useState(false);
   const [isReviewExpanded, setIsReviewExpanded] = useState(false);
@@ -288,7 +285,6 @@ const RealTimePanel = ({ openAlertsSignal = null }) => {
       fetchMetadata([newSymbol]);
     }
     setSearchSymbol('');
-    setAutoCompleteOptions([]);
   }, [
     clearMissingQuoteRequests,
     fetchMetadata,
@@ -654,78 +650,31 @@ const RealTimePanel = ({ openAlertsSignal = null }) => {
     messageApi.success(`已移除 ${removedCount} 个标的`);
   }, [messageApi, removeQuote, selectedCurrentTabSymbols, setSubscribedSymbols]);
 
-  const handleSearch = (value) => {
-    setSearchSymbol(value);
-    if (!value || value.trim() === '') {
-      setAutoCompleteOptions([]);
-      return;
-    }
-
-    const results = findMatchingSymbols(value);
-    const options = results.map(({ code, info }) => ({
-      value: code,
-      label: (
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '4px 0' }}>
-          <span>
-            <Text strong style={{ fontSize: '14px' }}>{code}</Text>
-            <Text type="secondary" style={{ marginLeft: 10 }}>{info.cn}</Text>
-            <Text type="secondary" style={{ marginLeft: 6, fontSize: '12px' }}>({info.en})</Text>
-          </span>
-          <Tag color="blue" style={{ margin: 0 }}>
-            {getCategoryLabel(info.type)}
-          </Tag>
-        </div>
-      )
-    }));
-    setAutoCompleteOptions(options);
+  const searchCandidates = findJumpCandidates(searchSymbol);
+  const searchOptions = searchCandidates.map(({ code, info, tracked }) => ({
+    value: code,
+    label: (
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '4px 0' }}>
+        <span>
+          <Text strong style={{ fontSize: '14px' }}>{code}</Text>
+          <Text type="secondary" style={{ marginLeft: 10 }}>{info.cn || info.en || code}</Text>
+        </span>
+        <Tag color={tracked ? 'geekblue' : 'blue'} style={{ margin: 0 }}>
+          {tracked ? '已跟踪' : '可添加'}
+        </Tag>
+      </div>
+    ),
+  }));
+  const enteredSymbol = searchSymbol.trim().toUpperCase();
+  const searchTarget = searchCandidates.find(({ code }) => code === enteredSymbol)?.code
+    || (searchCandidates.length === 1 ? searchCandidates[0].code : '')
+    || (searchCandidates.length === 0 && /^[\^A-Z0-9][A-Z0-9.=_-]*$/.test(enteredSymbol) ? enteredSymbol : '');
+  const searchTargetTracked = subscribedSymbols.includes(searchTarget);
+  const viewSearchTarget = () => {
+    if (!searchTarget) return;
+    if (searchTargetTracked) setActiveTab(resolveSymbolCategory(searchTarget));
+    handleShowDetail(searchTarget);
   };
-
-  const handleSelect = (value) => {
-    addSymbol(value);
-    setAutoCompleteOptions([]);
-  };
-
-  const handleGlobalJumpSearch = useCallback((value) => {
-    setGlobalJumpQuery(value);
-    if (!value || value.trim() === '') {
-      setGlobalJumpOptions([]);
-      return;
-    }
-
-    const options = findJumpCandidates(value).map(({ code, info, tracked }) => ({
-      value: code,
-      label: (
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '4px 0' }}>
-          <span>
-            <Text strong style={{ fontSize: '14px' }}>{code}</Text>
-            <Text type="secondary" style={{ marginLeft: 10 }}>{info?.cn || code}</Text>
-          </span>
-          <Tag color={tracked ? 'geekblue' : 'blue'} style={{ margin: 0 }}>
-            {tracked ? '已跟踪' : '可添加'}
-          </Tag>
-        </div>
-      ),
-    }));
-    setGlobalJumpOptions(options);
-  }, [findJumpCandidates]);
-
-  const handleGlobalJumpSelect = useCallback((value) => {
-    const normalized = String(value || '').trim().toUpperCase();
-    if (!normalized) {
-      return;
-    }
-
-    if (subscribedSymbols.includes(normalized)) {
-      setActiveTab(resolveSymbolCategory(normalized));
-      handleShowDetail(normalized);
-      messageApi.success(`已跳转到 ${normalized} 的实时详情`);
-    } else {
-      addSymbol(normalized);
-    }
-
-    setGlobalJumpQuery('');
-    setGlobalJumpOptions([]);
-  }, [addSymbol, handleShowDetail, messageApi, resolveSymbolCategory, setActiveTab, subscribedSymbols]);
 
   const getCategoryLabel = getCategoryLabelForType;
 
@@ -1322,15 +1271,13 @@ const RealTimePanel = ({ openAlertsSignal = null }) => {
       </div>
 
       <RealtimeWorkbenchTools
-        autoCompleteOptions={autoCompleteOptions}
+        searchOptions={searchOptions}
         searchSymbol={searchSymbol}
-        onSearch={handleSearch}
-        onSelectSearch={handleSelect}
-        onAddSymbol={addSymbol}
-        globalJumpOptions={globalJumpOptions}
-        globalJumpQuery={globalJumpQuery}
-        onGlobalJumpSearch={handleGlobalJumpSearch}
-        onGlobalJumpSelect={handleGlobalJumpSelect}
+        onSearch={setSearchSymbol}
+        onViewSymbol={viewSearchTarget}
+        onAddSymbol={() => addSymbol(searchTarget)}
+        canViewSymbol={Boolean(searchTarget)}
+        canAddSymbol={Boolean(searchTarget && !searchTargetTracked)}
         marketSentiment={marketSentiment}
         marketMoodLoading={marketMoodLoading}
         marketMoodError={marketMoodError}

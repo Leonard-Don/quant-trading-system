@@ -89,7 +89,7 @@ export const ScoreRadarChart = ({ scores }) => {
     return (
         <div className="radar-chart-container">
             <ResponsiveContainer width="100%" height={240}>
-                <RadarChart cx="50%" cy="50%" outerRadius="70%" data={chartData}>
+                <RadarChart cx="50%" cy="50%" outerRadius="70%" margin={{ left: 20, right: 20 }} data={chartData}>
                     <defs>
                         <linearGradient id="radarFill" x1="0" y1="0" x2="0" y2="1">
                             <stop offset="5%" stopColor="#2db7f5" stopOpacity={0.8} />

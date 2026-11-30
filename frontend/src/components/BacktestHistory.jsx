@@ -59,6 +59,19 @@ const DETAIL_METRIC_KEYS = [
 const CHART_POSITIVE = '#22c55e';
 const CHART_NEGATIVE = '#ef4444';
 const CHART_NEUTRAL = '#0ea5e9';
+const COMPARISON_FIELDS = [
+    { key: 'type', label: '记录类型', display: (record) => getRecordTypeMeta(record.record_type || 'backtest').label },
+    { key: 'symbol', label: '标的', display: (record) => record.symbol || '-' },
+    { key: 'strategy', label: '策略', display: (record) => getRecordStrategyLabel(record) },
+    { key: 'period', label: '回测区间', display: ({ start_date, end_date }) => `${start_date || '-'} ~ ${end_date || '-'}` },
+    { key: 'version', label: '策略版本', display: (record) => record.strategy_version || '-' },
+    { key: 'total_return', label: '收益率', display: (record) => formatPercentage(record.metrics.total_return) },
+    { key: 'annualized_return', label: '年化收益率', display: (record) => formatPercentage(record.metrics.annualized_return) },
+    { key: 'max_drawdown', label: '最大回撤', display: (record) => formatPercentage(record.metrics.max_drawdown) },
+    { key: 'sharpe_ratio', label: '夏普比率', display: (record) => (
+        Number.isFinite(record.metrics.sharpe_ratio) ? record.metrics.sharpe_ratio.toFixed(2) : '-'
+    ) },
+];
 
 const getRecordTypeMeta = (recordType) => RECORD_TYPE_META[recordType] || { label: recordType || '实验记录', color: 'default' };
 
@@ -141,6 +154,8 @@ const BacktestHistory = ({ highlightRecordId = '' }) => {
     const [downloadingId, setDownloadingId] = useState(null);
     const [detailVisible, setDetailVisible] = useState(false);
     const [selectedRecord, setSelectedRecord] = useState(null);
+    const [comparisonRecords, setComparisonRecords] = useState([]);
+    const [comparisonOpen, setComparisonOpen] = useState(false);
     const [lastUpdatedAt, setLastUpdatedAt] = useState(null);
     const [pagination, setPagination] = useState({
         current: 1,
@@ -334,6 +349,7 @@ const BacktestHistory = ({ highlightRecordId = '' }) => {
             const response = await deleteBacktestRecord(id);
             if (response && response.success) {
                 message.success('记录已删除');
+                setComparisonRecords((records) => records.filter((record) => record.id !== id));
                 if (normalizedHistory.length === 1 && currentPage > 1) {
                     setPagination((current) => ({
                         ...current,
@@ -895,11 +911,29 @@ const BacktestHistory = ({ highlightRecordId = '' }) => {
                             清空筛选
                         </Button>
                     </Space>
+                    <Space wrap>
+                        <Button disabled={comparisonRecords.length !== 2} onClick={() => setComparisonOpen(true)}>
+                            对比已保存记录（{comparisonRecords.length}/2）
+                        </Button>
+                        {comparisonRecords.length > 0 && (
+                            <Button type="link" onClick={() => setComparisonRecords([])}>取消选择</Button>
+                        )}
+                    </Space>
                 </div>
                 <Table
                     dataSource={normalizedHistory}
                     columns={columns}
                     rowKey="id"
+                    rowSelection={{
+                        preserveSelectedRowKeys: true,
+                        hideSelectAll: true,
+                        selectedRowKeys: comparisonRecords.map((record) => record.id),
+                        onChange: (_, records) => setComparisonRecords(records),
+                        getCheckboxProps: (record) => ({
+                            disabled: comparisonRecords.length === 2 && !comparisonRecords.some(({ id }) => id === record.id),
+                            'aria-label': `选中记录 ${record.symbol} ${record.id}`,
+                        }),
+                    }}
                     loading={loading || detailLoading}
                     locale={{ emptyText: '暂无历史记录' }}
                     pagination={{
@@ -914,6 +948,37 @@ const BacktestHistory = ({ highlightRecordId = '' }) => {
                     size="small"
                 />
             </Panel>
+
+            <Modal
+                title="对比已保存记录"
+                open={comparisonOpen}
+                onCancel={() => setComparisonOpen(false)}
+                footer={null}
+                width={720}
+            >
+                {comparisonRecords.length === 2 && (
+                    <table className="history-comparison-table">
+                        <thead>
+                            <tr>
+                                <th scope="col">指标</th>
+                                {comparisonRecords.map((record, index) => (
+                                    <th scope="col" key={record.id}>记录 {index + 1} · {record.symbol}</th>
+                                ))}
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {COMPARISON_FIELDS.map((field) => (
+                                <tr key={field.key}>
+                                    <th scope="row">{field.label}</th>
+                                    {comparisonRecords.map((record) => (
+                                        <td key={record.id}>{field.display(record)}</td>
+                                    ))}
+                                </tr>
+                            ))}
+                        </tbody>
+                    </table>
+                )}
+            </Modal>
 
             <Modal
                 title="回测详情"
