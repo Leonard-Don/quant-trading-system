@@ -115,7 +115,7 @@ cp .env.example .env
 - 支持主回测、历史复盘、策略对比、组合优化和高级实验
 - **高级实验** 工作区（`?tab=advanced`）整合 Walk-Forward、批量参数搜索、贝叶斯优化、市场状态分层、Portfolio 曝险与基准对比，把"过拟合检测 → 参数稳健性 → 组合验证"做成一条线
 - 保留 `cross-market` 跨市场回测作为核心研究能力的一部分
-- 回测引擎当前接入 **12** 种可运行策略；`src/strategy/` 下另有更多研究用实现尚未注册到运行时，部分还依赖可选的 ML / DL 库（见下表）；策略库用于研究与对比，**不构成投资建议**
+- 回测引擎接入 **12** 种策略，详见下表。策略库用于研究与对比，**不构成投资建议**
 - 回测结果支持收益、Sharpe、回撤、交易事件、月度收益等维度展示
 - 配套 [`strategy_statistical_tests.py`](src/backtest/strategy_statistical_tests.py) 形式化检验层（DM + 区块自举 + Sharpe 检验 + Holm 校正），用于判断回测价差是否只是噪声
 - 配套 **因子 IC 验证框架**（[`scripts/run_factor_scorecard.py`](scripts/run_factor_scorecard.py) + [`src/analytics/factors/`](src/analytics/factors/)）：点位时间（基本面按 `ann_date` 公告日对齐）、样本外 rank IC / ICIR / 逐年稳定性，用于在把任何因子接入评分前**验证其是否真有预测力**，杜绝 look-ahead 与过拟合
@@ -127,11 +127,8 @@ cp .env.example .env
 |------|------|
 | **基础策略** | ✅ 均线交叉 · ✅ RSI · ✅ 布林带 · ✅ 买入持有 · ✅ 海龟交易 · ✅ 多因子 |
 | **高级策略** | ✅ 均值回归 · ✅ 动量 · ✅ VWAP · ✅ 随机振荡 · ✅ MACD · ✅ ATR 跟踪止损 · 组合策略 |
-| **配对交易** | 单对配对交易 · 多对配对交易 |
-| **机器学习** | 随机森林 · 逻辑回归 · 集成策略（需 scikit-learn） |
-| **深度学习** | LSTM · 深度学习集成 · 增强动量（需 TensorFlow） |
 
-> ✅ 标记的 12 种已注册到回测引擎、可在 `策略回测` 工作区直接运行；其余实现存在于 [`src/strategy/`](src/strategy/) 但尚未接入运行时（机器学习类需 `scikit-learn`、深度学习类需 `TensorFlow`）。
+> ✅ 标记的 12 种策略可在 `策略回测` 工作区直接运行。
 
 </details>
 

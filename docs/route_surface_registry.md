@@ -19,8 +19,6 @@ This document mirrors `backend/app/api/v1/route_surface_registry.py` and explain
 
 Do not add new frontend entries for these. Prefer infrastructure diagnostics / realtime websocket flows and retire after a compatibility window with no live callers.
 
-- `POST /realtime/subscribe`
-- `POST /realtime/unsubscribe`
 - `GET /system/status`
 - `GET /system/performance`
 - `GET /system/health-check`

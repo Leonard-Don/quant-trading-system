@@ -8,20 +8,6 @@ from .advanced_strategies import (
     StochasticOscillator,
     VWAPStrategy,
 )
-from .lstm_strategy import (
-    DeepLearningEnsemble,
-    LSTMStrategy,
-)
-from .ml_strategies import (
-    EnsembleStrategy,
-    LogisticRegressionStrategy,
-    MLStrategy,
-    RandomForestStrategy,
-)
-from .pairs_trading import (
-    MultiPairStrategy,
-    PairsTradingStrategy,
-)
 from .portfolio_optimizer import (
     DynamicRebalancer,
     PortfolioOptimizer,
@@ -38,37 +24,22 @@ from .strategies import (
 )
 
 __all__ = [
-    # 基础策略
+    "ATRTrailingStop",
+    "BaseAdvancedStrategy",
     "BaseStrategy",
-    "MovingAverageCrossover",
-    "RSIStrategy",
     "BollingerBands",
     "BuyAndHold",
-    # 高级策略
-    "BaseAdvancedStrategy",
+    "CombinedStrategy",
+    "DynamicRebalancer",
+    "MACDStrategy",
     "MeanReversionStrategy",
     "MomentumStrategy",
-    "VWAPStrategy",
-    "StochasticOscillator",
-    "MACDStrategy",
-    "ATRTrailingStop",
-    "CombinedStrategy",
-    # 配对交易
-    "PairsTradingStrategy",
-    "MultiPairStrategy",
-    # 投资组合优化
+    "MovingAverageCrossover",
     "PortfolioOptimizer",
-    "DynamicRebalancer",
+    "RSIStrategy",
+    "StochasticOscillator",
     "StrategyWeightOptimizer",
+    "VWAPStrategy",
     "portfolio_optimizer",
     "strategy_weight_optimizer",
-    # ML 策略
-    "MLStrategy",
-    "RandomForestStrategy",
-    "LogisticRegressionStrategy",
-    "EnsembleStrategy",
-    # 深度学习策略
-    "LSTMStrategy",
-    "DeepLearningEnsemble",
 ]
-
