@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom';
 
 import ResultsDisplay from '../components/ResultsDisplay';
@@ -332,6 +332,30 @@ describe('BacktestHistory', () => {
         latest_record_at: '2024-01-02T00:00:00Z',
       },
     });
+  });
+
+  test('compares two saved summaries with their dates and actual stored values', async () => {
+    const records = [
+      { id: 'one', symbol: 'AAPL', start_date: '2024-01-01', end_date: '2024-02-01', metrics: { total_return: 0.15 } },
+      { id: 'two', symbol: 'MSFT', start_date: '2024-03-01', end_date: '2024-04-01', metrics: { total_return: 0 } },
+      { id: 'three', symbol: 'AMZN', metrics: { total_return: 0.04 } },
+    ];
+    getBacktestHistory.mockResolvedValue({ success: true, data: records, total: 3 });
+
+    render(<BacktestHistory />);
+    fireEvent.click(await screen.findByRole('checkbox', { name: '选中记录 AAPL one' }));
+    expect(screen.getByRole('button', { name: /对比已保存记录/ })).toBeDisabled();
+    fireEvent.click(screen.getByRole('checkbox', { name: '选中记录 MSFT two' }));
+    expect(screen.getByRole('checkbox', { name: '选中记录 AMZN three' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: /对比已保存记录/ }));
+
+    const title = await screen.findByText('对比已保存记录');
+    const comparison = within(title.closest('[role="dialog"]'));
+    expect(comparison.getByText('2024-01-01 ~ 2024-02-01')).toBeInTheDocument();
+    expect(comparison.getByText('2024-03-01 ~ 2024-04-01')).toBeInTheDocument();
+    expect(comparison.getByRole('row', { name: '收益率 15.00% 0.00%' })).toBeInTheDocument();
+    expect(comparison.getByRole('row', { name: '年化收益率 - -' })).toBeInTheDocument();
+    expect(getBacktestRecord).not.toHaveBeenCalled();
   });
 
   test('downloads report through blob response', async () => {

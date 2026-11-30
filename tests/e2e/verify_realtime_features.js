@@ -103,12 +103,9 @@ const clickMarketAnalysisTab = async (page, tabLabel) => {
 };
 
 const jumpToTrackedSymbol = async (page, symbol, expectedGroupLabel) => {
-  const input = page.getByPlaceholder(/全局搜索并跳转/);
-  await input.scrollIntoViewIfNeeded();
-  await input.click();
+  const input = page.getByLabel('标的搜索', { exact: true });
   await input.fill(symbol);
-  await page.waitForTimeout(150);
-  await input.press('Enter');
+  await page.getByRole('button', { name: '查看', exact: true }).click();
   await page.getByText(`当前分组：${expectedGroupLabel}`, { exact: false }).waitFor({ state: 'visible', timeout: 60000 });
   await waitForMarketAnalysisWorkspace(page, symbol);
 };
@@ -282,9 +279,9 @@ const jumpToTrackedSymbol = async (page, symbol, expectedGroupLabel) => {
   console.log('导入快照焦点详情已联动到正确分组: 是');
   await closeVisibleModal(page);
 
-  console.log('验证全局跳转搜索...');
+  console.log('验证标的搜索和查看...');
   await jumpToTrackedSymbol(page, 'BTC-USD', '加密货币');
-  console.log('全局跳转已切组并打开详情: 是');
+  console.log('查看已跟踪标的已切组并打开详情: 是');
   await closeVisibleModal(page);
 
   console.log('打开指数详情，验证详情页新增模块...');

@@ -306,33 +306,6 @@ const REALTIME_PANEL_STYLES = `
           gap: 18px;
         }
 
-        .realtime-search-grid {
-          display: grid;
-          grid-template-columns: repeat(2, minmax(0, 1fr));
-          gap: 14px;
-          margin-top: 16px;
-        }
-
-        .realtime-search-panel {
-          padding: 16px;
-          border-radius: 18px;
-          background: color-mix(in srgb, var(--bg-secondary) 90%, white 10%);
-          border: 1px solid color-mix(in srgb, var(--border-color) 74%, white 26%);
-        }
-
-        .realtime-search-panel__title {
-          font-size: 14px;
-          font-weight: 700;
-          color: var(--text-primary);
-        }
-
-        .realtime-search-panel__hint {
-          margin-top: 6px;
-          font-size: 12px;
-          line-height: 1.6;
-          color: var(--text-secondary);
-        }
-
         .realtime-overview-stats {
           display: grid;
           grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -441,16 +414,6 @@ const REALTIME_PANEL_STYLES = `
 
         .realtime-watch-group-add.ant-btn {
           min-width: 96px;
-        }
-
-        .realtime-search-panel .ant-select-customize-input {
-          height: 40px;
-          min-height: 40px;
-          overflow: visible;
-        }
-
-        .realtime-search-compact .ant-select-auto-complete {
-          min-width: 0;
         }
 
         .realtime-search-compact .ant-btn {
@@ -873,7 +836,6 @@ const REALTIME_PANEL_STYLES = `
               "signal";
           }
 
-          .realtime-search-grid,
           .realtime-hero__metric-grid {
             grid-template-columns: repeat(2, minmax(0, 1fr));
           }

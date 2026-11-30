@@ -225,9 +225,10 @@ const RealtimeStockDetailModal = ({
 
     return (
         <Modal
+            className="realtime-stock-detail"
             title={
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 14, flexWrap: 'wrap' }}>
-                    <div>
+                    <div style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
                             <span style={{ display: 'flex', alignItems: 'center', fontWeight: 800, fontSize: 18, color: 'var(--text-primary)' }}>
                                 <FundOutlined style={{ marginRight: 8, color: '#1677ff' }} />
@@ -239,9 +240,6 @@ const RealtimeStockDetailModal = ({
                             <Tag color={quote ? 'success' : 'default'} style={{ margin: 0, borderRadius: 999, paddingInline: 9, fontWeight: 700 }}>
                                 {displaySymbol}
                             </Tag>
-                        </div>
-                        <div style={{ marginTop: 6, fontSize: 11, color: 'var(--text-secondary)', lineHeight: 1.55 }}>
-                            把实时快照、盘中信号和全维分析压缩到一个弹窗里，便于快速研判。
                         </div>
                     </div>
 
@@ -268,7 +266,7 @@ const RealtimeStockDetailModal = ({
                 },
             }}
         >
-            <div style={{ display: 'grid', gap: 18 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 18 }}>
                 <SnapshotPanel
                     quote={quote}
                     displaySymbol={displaySymbol}

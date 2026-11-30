@@ -2282,6 +2282,20 @@ a {
   padding: 24px !important;
 }
 
+@media (max-width: 576px) {
+  .realtime-stock-detail .ant-modal-header {
+    padding: 16px 40px 12px 12px !important;
+  }
+
+  .realtime-stock-detail .ant-modal-title {
+    white-space: normal;
+  }
+
+  .realtime-stock-detail .ant-modal-body {
+    padding: 12px !important;
+  }
+}
+
 .ant-modal-footer {
   padding: 16px 24px !important;
   border-top: 1px solid var(--border-color) !important;
@@ -4656,6 +4670,23 @@ a {
   max-width: 300px;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.history-comparison-table {
+  width: 100%;
+  table-layout: fixed;
+  text-align: start;
+}
+
+.history-comparison-table :is(th, td) {
+  padding: 8px 6px;
+  border-bottom: 1px solid var(--border-color);
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+
+.history-comparison-table thead th:first-child {
+  width: 26%;
 }
 
 /* ===== 7. 下拉菜单和选择框溢出控制 ===== */

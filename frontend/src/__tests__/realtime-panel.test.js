@@ -412,12 +412,12 @@ describe('RealTimePanel', () => {
     );
   });
 
-  test('supports global jump search for tracked symbols across groups', async () => {
+  test('opens tracked symbols across groups from the shared search', async () => {
     await renderRealtimePanel();
 
-    const jumpInput = screen.getByRole('textbox', { name: '全局跳转搜索' });
+    const jumpInput = screen.getByRole('textbox', { name: '标的搜索' });
     fireEvent.change(jumpInput, { target: { value: 'BTC-USD' } });
-    fireEvent.keyDown(jumpInput, { key: 'Enter' });
+    fireEvent.click(screen.getByRole('button', { name: '查看' }));
 
     await waitFor(() => {
       expect(screen.getByText('当前分组：加密货币')).toBeInTheDocument();
@@ -441,9 +441,9 @@ describe('RealTimePanel', () => {
       await Promise.resolve();
     });
 
-    const jumpInput = screen.getByRole('textbox', { name: '全局跳转搜索' });
+    const jumpInput = screen.getByRole('textbox', { name: '标的搜索' });
     fireEvent.change(jumpInput, { target: { value: '^DJI' } });
-    fireEvent.keyDown(jumpInput, { key: 'Enter' });
+    fireEvent.click(screen.getByRole('button', { name: '查看' }));
 
     await waitFor(() => {
       expect(screen.getByTestId('realtime-stock-detail-modal')).toHaveTextContent('^DJI');
@@ -465,9 +465,9 @@ describe('RealTimePanel', () => {
 
     api.get.mockClear();
 
-    const jumpInput = screen.getByRole('textbox', { name: '全局跳转搜索' });
+    const jumpInput = screen.getByRole('textbox', { name: '标的搜索' });
     fireEvent.change(jumpInput, { target: { value: '^DJI' } });
-    fireEvent.keyDown(jumpInput, { key: 'Enter' });
+    fireEvent.click(screen.getByRole('button', { name: '查看' }));
 
     await waitFor(() => {
       expect(screen.getByTestId('realtime-stock-detail-modal')).toHaveTextContent('^DJI');
@@ -516,8 +516,7 @@ describe('RealTimePanel', () => {
   test('exposes accessible names for realtime search inputs', async () => {
     await renderRealtimePanel();
 
-    expect(screen.getByRole('textbox', { name: '添加跟踪标的搜索' })).toBeInTheDocument();
-    expect(screen.getByRole('textbox', { name: '全局跳转搜索' })).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: '标的搜索' })).toBeInTheDocument();
     expect(screen.getByRole('textbox', { name: '自选组合名称' })).toBeInTheDocument();
     expect(screen.getByRole('textbox', { name: '自选组合标的列表' })).toBeInTheDocument();
   });
@@ -1466,10 +1465,10 @@ describe('RealTimePanel', () => {
     webSocketService.subscribe.mockClear();
 
     fireEvent.change(
-      screen.getByRole('textbox', { name: '添加跟踪标的搜索' }),
+      screen.getByRole('textbox', { name: '标的搜索' }),
       { target: { value: 'NFLX' } }
     );
-    fireEvent.click(screen.getByRole('button', { name: '添加' }));
+    fireEvent.click(screen.getByRole('button', { name: '加入' }));
 
     await waitFor(() => {
       const subscribeCalls = webSocketService.subscribe.mock.calls;
@@ -1478,6 +1477,18 @@ describe('RealTimePanel', () => {
       );
       expect(nflxCall).toBeTruthy();
     });
+  });
+
+  test('viewing a symbol leaves the tracked list unchanged', async () => {
+    await renderRealtimePanel();
+    fireEvent.change(screen.getByRole('textbox', { name: '标的搜索' }), {
+      target: { value: 'NFLX' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '查看' }));
+
+    expect(await screen.findByTestId('realtime-stock-detail-modal')).toHaveTextContent('NFLX');
+    expect(JSON.parse(window.localStorage.getItem('realtime-panel:symbols'))).not.toContain('NFLX');
+    expect(webSocketService.subscribe.mock.calls.some(([symbols]) => symbols.includes('NFLX'))).toBe(false);
   });
 
   test('supports switching quote view mode and sorting the current market board', async () => {
@@ -1696,10 +1707,10 @@ describe('RealTimePanel', () => {
     await renderRealtimePanel();
 
     fireEvent.change(
-      screen.getByRole('textbox', { name: '添加跟踪标的搜索' }),
+      screen.getByRole('textbox', { name: '标的搜索' }),
       { target: { value: 'NFLX' } }
     );
-    fireEvent.click(screen.getByRole('button', { name: '添加' }));
+    fireEvent.click(screen.getByRole('button', { name: '加入' }));
 
     await waitFor(() => {
       const storedSymbols = JSON.parse(window.localStorage.getItem('realtime-panel:symbols'));
@@ -1715,10 +1726,10 @@ describe('RealTimePanel', () => {
     await renderRealtimePanel();
 
     fireEvent.change(
-      screen.getByRole('textbox', { name: '添加跟踪标的搜索' }),
+      screen.getByRole('textbox', { name: '标的搜索' }),
       { target: { value: 'NFLX' } }
     );
-    fireEvent.click(screen.getByRole('button', { name: '添加' }));
+    fireEvent.click(screen.getByRole('button', { name: '加入' }));
 
     act(() => {
       jest.advanceTimersByTime(600);
