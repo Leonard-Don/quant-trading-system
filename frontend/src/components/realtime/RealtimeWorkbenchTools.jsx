@@ -45,8 +45,8 @@ const RealtimeWorkbenchTools = ({
               size="large"
             />
           </AutoComplete>
-          <Button size="large" disabled={!canViewSymbol} onClick={onViewSymbol}>查看</Button>
-          <Button type="primary" size="large" disabled={!canAddSymbol} onClick={onAddSymbol}>加入</Button>
+          <Button size="large" aria-label="查看" disabled={!canViewSymbol} onClick={onViewSymbol}>查看</Button>
+          <Button type="primary" size="large" aria-label="加入" disabled={!canAddSymbol} onClick={onAddSymbol}>加入</Button>
         </Space.Compact>
       </Card>
 

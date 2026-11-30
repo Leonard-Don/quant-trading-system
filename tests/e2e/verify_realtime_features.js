@@ -103,7 +103,7 @@ const clickMarketAnalysisTab = async (page, tabLabel) => {
 };
 
 const jumpToTrackedSymbol = async (page, symbol, expectedGroupLabel) => {
-  const input = page.getByRole('textbox', { name: '标的搜索' });
+  const input = page.getByLabel('标的搜索', { exact: true });
   await input.fill(symbol);
   await page.getByRole('button', { name: '查看', exact: true }).click();
   await page.getByText(`当前分组：${expectedGroupLabel}`, { exact: false }).waitFor({ state: 'visible', timeout: 60000 });
