@@ -16,7 +16,7 @@ sys.path.insert(0, str(project_root))
 from backend.main import app  # noqa: E402
 
 
-def generate_openapi_spec(output_file: Path = None) -> dict[str, Any]:
+def generate_openapi_spec(output_file: Path | None = None) -> dict[str, Any]:
     """生成OpenAPI规范"""
     if output_file is None:
         output_file = project_root / "docs" / "openapi.json"
@@ -35,7 +35,7 @@ def generate_openapi_spec(output_file: Path = None) -> dict[str, Any]:
     return openapi_spec
 
 
-def generate_markdown_docs(openapi_spec: dict[str, Any], output_file: Path = None):
+def generate_markdown_docs(openapi_spec: dict[str, Any], output_file: Path | None = None):
     """生成Markdown格式的API文档"""
     if output_file is None:
         output_file = project_root / "docs" / "API_REFERENCE.md"
@@ -45,9 +45,9 @@ def generate_markdown_docs(openapi_spec: dict[str, Any], output_file: Path = Non
 
 ## 概述
 
-{openapi_spec.get('info', {}).get('description', '量化交易系统API文档')}
+{openapi_spec.get("info", {}).get("description", "量化交易系统API文档")}
 
-**版本**: {openapi_spec.get('info', {}).get('version', '1.0.0')}
+**版本**: {openapi_spec.get("info", {}).get("version", "1.0.0")}
 
 ## 基础信息
 
@@ -62,9 +62,7 @@ def generate_markdown_docs(openapi_spec: dict[str, Any], output_file: Path = Non
 
     # 按标签分组端点
     paths = openapi_spec.get("paths", {})
-    tags_info = {
-        tag["name"]: tag.get("description", "") for tag in openapi_spec.get("tags", [])
-    }
+    tags_info = {tag["name"]: tag.get("description", "") for tag in openapi_spec.get("tags", [])}
 
     # 按标签组织端点。FastAPI routers can emit path-level tags even when
     # the top-level OpenAPI ``tags`` list is absent, so keep those tags too.
@@ -138,8 +136,6 @@ def generate_markdown_docs(openapi_spec: dict[str, Any], output_file: Path = Non
     markdown_content += """## 实时行情说明
 
 - **正式实时订阅入口**: `WS /ws/quotes`
-- **兼容层接口**: `POST /realtime/subscribe` 与 `POST /realtime/unsubscribe`
-- **兼容层说明**: 仅用于兼容旧客户端，返回订阅确认，不维护持久订阅态
 - **报价字段**: `symbol, price, change, change_percent, volume, high, low, open, previous_close, bid, ask, timestamp, source`
 
 """
@@ -222,7 +218,7 @@ curl -X POST "http://localhost:8000/backtest" \\
     print(f"✅ Markdown文档已生成: {output_file}")
 
 
-def generate_postman_collection(openapi_spec: dict[str, Any], output_file: Path = None):
+def generate_postman_collection(openapi_spec: dict[str, Any], output_file: Path | None = None):
     """生成Postman集合"""
     if output_file is None:
         output_file = project_root / "docs" / "postman_collection.json"
@@ -235,9 +231,7 @@ def generate_postman_collection(openapi_spec: dict[str, Any], output_file: Path 
             "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
         },
         "item": [],
-        "variable": [
-            {"key": "baseUrl", "value": "http://localhost:8000", "type": "string"}
-        ],
+        "variable": [{"key": "baseUrl", "value": "http://localhost:8000", "type": "string"}],
     }
 
     # 转换API端点为Postman请求

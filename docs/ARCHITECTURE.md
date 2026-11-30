@@ -123,12 +123,7 @@ WalkForwardAnalyzer            # 时间序列交叉验证
 ```
 BaseStrategy (abstract)
   ├── 基础: MovingAverageCrossover, RSIStrategy, BollingerBands, BuyAndHold, TurtleTrading, MultiFactor
-  ├── 高级: MeanReversion, Momentum, MACD, ATRStop, VWAP, Stochastic, Combined
-  ├── 技术: Ichimoku, CCI, ParabolicSAR, MultiIndicatorFusion
-  ├── 配对: PairTrading, MultiPairTrading
-  ├── ML: RandomForestStrategy, LogisticRegressionStrategy, EnsembleStrategy
-  ├── 情绪: SentimentStrategy, ContrarianSentiment
-  └── 深度学习: LSTMStrategy, DeepLearningEnsemble
+  └── 高级: MeanReversion, Momentum, MACD, ATRStop, VWAP, Stochastic, Combined
 ```
 
 每个策略实现 `generate_signals(prices) -> pd.DataFrame[buy/sell]`。验证统一走 `StrategyValidator`。

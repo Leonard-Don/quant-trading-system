@@ -36,18 +36,6 @@ ROUTE_SURFACE_REGISTRY: Final[dict[str, RouteSurfaceRow]] = {
         "entry_strategy": "Keep as ops/admin diagnostics; do not add to user-facing trading panels unless an admin health surface is explicitly built.",
         "removal_condition": "Remove after market-data provider health is represented in infrastructure diagnostics or external monitoring.",
     },
-    "POST /realtime/subscribe": {
-        "status": "deprecated_compat",
-        "owner": "legacy realtime subscription compatibility",
-        "entry_strategy": "No new frontend entry; current frontend uses websocket/client-side feed management instead of this acknowledgement-only REST compat route.",
-        "removal_condition": "Remove after one compatibility window with no logs or saved clients calling /realtime/subscribe.",
-    },
-    "POST /realtime/unsubscribe": {
-        "status": "deprecated_compat",
-        "owner": "legacy realtime subscription compatibility",
-        "entry_strategy": "No new frontend entry; current frontend uses websocket/client-side feed management instead of this acknowledgement-only REST compat route.",
-        "removal_condition": "Remove after one compatibility window with no logs or saved clients calling /realtime/unsubscribe.",
-    },
     "GET /system/status": {
         "status": "deprecated_compat",
         "owner": "legacy system dashboard compatibility",

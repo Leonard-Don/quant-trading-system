@@ -744,40 +744,6 @@ surface a green/amber/red data-source dot. ``health_check`` is cached ~60s.
 
 ---
 
-#### POST /realtime/subscribe
-
-**兼容层：确认订阅请求**
-
-兼容旧客户端的订阅确认接口，不维护持久订阅态。
-
-**请求体: **
-
-参考模型: `SubscriptionRequest`
-
-**响应: **
-
-- **200**: Successful Response
-- **422**: Validation Error
-
----
-
-#### POST /realtime/unsubscribe
-
-**兼容层：确认取消订阅请求**
-
-兼容旧客户端的取消订阅确认接口，不维护持久订阅态。
-
-**请求体: **
-
-参考模型: `SubscriptionRequest`
-
-**响应: **
-
-- **200**: Successful Response
-- **422**: Validation Error
-
----
-
 ### Analysis
 
 #### POST /analysis/analyze
@@ -2207,8 +2173,6 @@ surface a green/amber/red data-source dot. ``health_check`` is cached ~60s.
 ## 实时行情说明
 
 - **正式实时订阅入口**: `WS /ws/quotes`
-- **兼容层接口**: `POST /realtime/subscribe` 与 `POST /realtime/unsubscribe`
-- **兼容层说明**: 仅用于兼容旧客户端，返回订阅确认，不维护持久订阅态
 - **报价字段**: `symbol, price, change, change_percent, volume, high, low, open, previous_close, bid, ask, timestamp, source`
 
 ## 数据模型
@@ -3130,15 +3094,6 @@ surface a green/amber/red data-source dot. ``health_check`` is cached ~60s.
 - `name` (string): 无描述
 - `description` (string): 无描述
 - `parameters` (object): 无描述
-
-### SubscriptionRequest
-
-兼容层订阅请求。
-
-**字段: **
-
-- `symbol` (unknown): 无描述
-- `symbols` (array): 无描述
 
 ### TaskRequest
 

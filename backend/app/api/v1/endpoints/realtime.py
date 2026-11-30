@@ -22,13 +22,6 @@ MAX_SYMBOLS_PER_WATCH_GROUP = 200
 MAX_WATCH_GROUPS = 20
 
 
-class SubscriptionRequest(BaseModel):
-    """兼容层订阅请求。"""
-
-    symbol: Optional[str] = None
-    symbols: list[str] = Field(default_factory=list)
-
-
 class RealtimePreferencesRequest(BaseModel):
     symbols: list[str] = Field(default_factory=list)
     active_tab: str = "index"
@@ -57,23 +50,6 @@ class RealtimeJournalRequest(BaseModel):
     timeline_events: list[dict] = Field(default_factory=list)
 
 
-def _normalize_request_symbols(payload: SubscriptionRequest) -> list[str]:
-    symbols = list(payload.symbols)
-    if payload.symbol:
-        symbols.append(payload.symbol)
-    return realtime_manager._normalize_symbols(symbols)
-
-
-def _compat_subscription_response(action: str, symbols: list[str]) -> dict:
-    return {
-        "success": True,
-        "action": action,
-        "symbols": symbols,
-        "deprecated": True,
-        "websocket": "/ws/quotes",
-    }
-
-
 def _infer_symbol_category(symbol: str) -> str:
     normalized = str(symbol or "").strip().upper()
     if not normalized:
@@ -88,7 +64,9 @@ def _infer_symbol_category(symbol: str) -> str:
         return "future"
     if normalized in {"SPY", "QQQ", "IWM", "DIA", "UVXY", "VXX", "FXI", "EEM"}:
         return "us"
-    if normalized in {"TLT", "IEF", "SHY", "AGG", "BND", "LQD", "HYG"} or normalized.startswith("^T"):
+    if normalized in {"TLT", "IEF", "SHY", "AGG", "BND", "LQD", "HYG"} or normalized.startswith(
+        "^T"
+    ):
         return "bond"
     if normalized.isalpha() and len(normalized) <= 5:
         return "us"
@@ -168,22 +146,30 @@ def _build_market_mood_payload(raw: dict[str, Any]) -> dict[str, Any]:
         detail = "Tushare 盘后情绪样本不足"
     elif rise_ratio is not None and rise_ratio >= 0.62 and median_pct >= -0.05:
         label = "偏强"
-        detail = f"上涨 {rise_count} / 下跌 {fall_count} / 平 {flat_count}；涨跌中位数 {median_pct:.2f}%"
+        detail = (
+            f"上涨 {rise_count} / 下跌 {fall_count} / 平 {flat_count}；涨跌中位数 {median_pct:.2f}%"
+        )
     elif rise_ratio is not None and rise_ratio <= 0.38 and median_pct <= 0.05:
         label = "偏弱"
-        detail = f"上涨 {rise_count} / 下跌 {fall_count} / 平 {flat_count}；涨跌中位数 {median_pct:.2f}%"
+        detail = (
+            f"上涨 {rise_count} / 下跌 {fall_count} / 平 {flat_count}；涨跌中位数 {median_pct:.2f}%"
+        )
     else:
         label = "中性"
-        detail = f"上涨 {rise_count} / 下跌 {fall_count} / 平 {flat_count}；涨跌中位数 {median_pct:.2f}%"
+        detail = (
+            f"上涨 {rise_count} / 下跌 {fall_count} / 平 {flat_count}；涨跌中位数 {median_pct:.2f}%"
+        )
 
     payload = dict(raw)
-    payload.update({
-        "label": label,
-        "detail": detail,
-        "source": raw.get("source") or "tushare",
-        "mode": raw.get("mode") or "eod_snapshot",
-        "as_of": _format_tushare_as_of(raw.get("trade_date")),
-    })
+    payload.update(
+        {
+            "label": label,
+            "detail": detail,
+            "source": raw.get("source") or "tushare",
+            "mode": raw.get("mode") or "eod_snapshot",
+            "as_of": _format_tushare_as_of(raw.get("trade_date")),
+        }
+    )
     return payload
 
 
@@ -287,16 +273,38 @@ def _compute_realtime_anomaly_diagnostics(
     data["log_volume"] = np.log1p(data["volume"].clip(lower=0.0))
 
     effective_window = min(max(int(z_window or 20), 10), max(len(data) - 2, 10))
-    rolling_return_mean = data["return"].rolling(effective_window, min_periods=max(5, effective_window // 2)).mean()
-    rolling_return_std = data["return"].rolling(effective_window, min_periods=max(5, effective_window // 2)).std()
-    rolling_volume_mean = data["log_volume"].rolling(effective_window, min_periods=max(5, effective_window // 2)).mean()
-    rolling_volume_std = data["log_volume"].rolling(effective_window, min_periods=max(5, effective_window // 2)).std()
+    rolling_return_mean = (
+        data["return"].rolling(effective_window, min_periods=max(5, effective_window // 2)).mean()
+    )
+    rolling_return_std = (
+        data["return"].rolling(effective_window, min_periods=max(5, effective_window // 2)).std()
+    )
+    rolling_volume_mean = (
+        data["log_volume"]
+        .rolling(effective_window, min_periods=max(5, effective_window // 2))
+        .mean()
+    )
+    rolling_volume_std = (
+        data["log_volume"]
+        .rolling(effective_window, min_periods=max(5, effective_window // 2))
+        .std()
+    )
 
-    data["return_zscore"] = ((data["return"] - rolling_return_mean) / rolling_return_std.replace(0, np.nan)).replace([np.inf, -np.inf], np.nan).fillna(0.0)
-    data["volume_zscore"] = ((data["log_volume"] - rolling_volume_mean) / rolling_volume_std.replace(0, np.nan)).replace([np.inf, -np.inf], np.nan).fillna(0.0)
+    data["return_zscore"] = (
+        ((data["return"] - rolling_return_mean) / rolling_return_std.replace(0, np.nan))
+        .replace([np.inf, -np.inf], np.nan)
+        .fillna(0.0)
+    )
+    data["volume_zscore"] = (
+        ((data["log_volume"] - rolling_volume_mean) / rolling_volume_std.replace(0, np.nan))
+        .replace([np.inf, -np.inf], np.nan)
+        .fillna(0.0)
+    )
     data["rolling_volatility"] = rolling_return_std.fillna(method="bfill").fillna(0.0)
 
-    cusum_sigma = data["rolling_volatility"].replace(0, np.nan).fillna(float(data["return"].std() or 0.01))
+    cusum_sigma = (
+        data["rolling_volatility"].replace(0, np.nan).fillna(float(data["return"].std() or 0.01))
+    )
     drift = rolling_return_mean.fillna(0.0)
     positive_cusum = 0.0
     negative_cusum = 0.0
@@ -353,7 +361,7 @@ def _compute_realtime_anomaly_diagnostics(
     anchor_position = data.index.get_loc(current_anchor.name)
     lookback = min(max(int(pattern_lookback or 5), 3), 15)
     start = max(0, anchor_position - lookback + 1)
-    anchor_slice = data.iloc[start:anchor_position + 1]
+    anchor_slice = data.iloc[start : anchor_position + 1]
     anchor_vector = np.array(
         [
             float(anchor_slice["return_zscore"].mean()),
@@ -365,7 +373,7 @@ def _compute_realtime_anomaly_diagnostics(
 
     pattern_candidates = []
     for index in range(lookback - 1, max(anchor_position - 5, lookback - 1)):
-        candidate_slice = data.iloc[index - lookback + 1:index + 1]
+        candidate_slice = data.iloc[index - lookback + 1 : index + 1]
         if len(candidate_slice) < lookback:
             continue
         candidate_vector = np.array(
@@ -378,7 +386,11 @@ def _compute_realtime_anomaly_diagnostics(
         )
         distance = float(np.linalg.norm(anchor_vector - candidate_vector))
         next_1 = float(data["return"].iloc[index + 1]) if index + 1 < len(data) else 0.0
-        next_5 = float(data["return"].iloc[index + 1:index + 6].sum()) if index + 1 < len(data) else 0.0
+        next_5 = (
+            float(data["return"].iloc[index + 1 : index + 6].sum())
+            if index + 1 < len(data)
+            else 0.0
+        )
         pattern_candidates.append(
             {
                 "timestamp": candidate_slice.index[-1].isoformat(),
@@ -442,9 +454,7 @@ def _compute_realtime_anomaly_diagnostics(
 @router.get("/quote/{symbol}", summary="获取实时报价")
 async def get_quote(symbol: str):
     """获取股票的统一实时报价信息。"""
-    data = await run_in_threadpool(
-        lambda: realtime_manager.get_quote_dict(symbol, use_cache=True)
-    )
+    data = await run_in_threadpool(lambda: realtime_manager.get_quote_dict(symbol, use_cache=True))
     if not data:
         raise HTTPException(status_code=404, detail=f"No realtime quote available for {symbol}")
     return {"success": True, "data": data}
@@ -521,10 +531,7 @@ async def get_realtime_metadata(symbols: str):
             detail=f"Too many symbols: {len(symbol_list)} (max {MAX_SYMBOLS_PER_REQUEST})",
         )
     data = await run_in_threadpool(
-        lambda: {
-            symbol: _build_symbol_metadata(symbol)
-            for symbol in symbol_list
-        }
+        lambda: {symbol: _build_symbol_metadata(symbol) for symbol in symbol_list}
     )
     return {"success": True, "data": data}
 
@@ -547,14 +554,16 @@ async def get_symbol_replay(
     )
     bars = []
     for index, row in frame.iterrows():
-        bars.append({
-            "timestamp": index.isoformat() if hasattr(index, "isoformat") else str(index),
-            "open": _number_or_none(row.get("open")),
-            "high": _number_or_none(row.get("high")),
-            "low": _number_or_none(row.get("low")),
-            "close": _number_or_none(row.get("close") or row.get("adj_close")),
-            "volume": _number_or_none(row.get("volume")),
-        })
+        bars.append(
+            {
+                "timestamp": index.isoformat() if hasattr(index, "isoformat") else str(index),
+                "open": _number_or_none(row.get("open")),
+                "high": _number_or_none(row.get("high")),
+                "low": _number_or_none(row.get("low")),
+                "close": _number_or_none(row.get("close") or row.get("adj_close")),
+                "volume": _number_or_none(row.get("volume")),
+            }
+        )
     return {
         "success": True,
         "data": {
@@ -672,13 +681,18 @@ def _resolve_realtime_profile(request: Request) -> str:
 @router.get("/preferences", summary="获取实时行情偏好配置")
 async def get_preferences(request: Request):
     profile_id = _resolve_realtime_profile(request)
-    return {"success": True, "data": realtime_preferences_store.get_preferences(profile_id=profile_id)}
+    return {
+        "success": True,
+        "data": realtime_preferences_store.get_preferences(profile_id=profile_id),
+    }
 
 
 @router.put("/preferences", summary="更新实时行情偏好配置")
 async def update_preferences(payload: RealtimePreferencesRequest, request: Request):
     profile_id = _resolve_realtime_profile(request)
-    data = realtime_preferences_store.update_preferences(payload.model_dump(), profile_id=profile_id)
+    data = realtime_preferences_store.update_preferences(
+        payload.model_dump(), profile_id=profile_id
+    )
     warnings = data.pop("_warnings", None)
     result = {"success": True, "data": data}
     if warnings:
@@ -738,17 +752,3 @@ async def update_journal(payload: RealtimeJournalRequest, request: Request):
     if warnings:
         result["warnings"] = warnings
     return result
-
-
-@router.post("/subscribe", summary="兼容层：确认订阅请求", deprecated=True)
-async def subscribe(payload: SubscriptionRequest):
-    """兼容旧客户端的订阅确认接口，不维护持久订阅态。"""
-    symbols = _normalize_request_symbols(payload)
-    return _compat_subscription_response("subscribed", symbols)
-
-
-@router.post("/unsubscribe", summary="兼容层：确认取消订阅请求", deprecated=True)
-async def unsubscribe(payload: SubscriptionRequest):
-    """兼容旧客户端的取消订阅确认接口，不维护持久订阅态。"""
-    symbols = _normalize_request_symbols(payload)
-    return _compat_subscription_response("unsubscribed", symbols)

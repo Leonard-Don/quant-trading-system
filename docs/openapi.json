@@ -1842,88 +1842,6 @@
         }
       }
     },
-    "/realtime/subscribe": {
-      "post": {
-        "tags": [
-          "Realtime"
-        ],
-        "summary": "兼容层：确认订阅请求",
-        "description": "兼容旧客户端的订阅确认接口，不维护持久订阅态。",
-        "operationId": "subscribe_realtime_subscribe_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SubscriptionRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        },
-        "deprecated": true
-      }
-    },
-    "/realtime/unsubscribe": {
-      "post": {
-        "tags": [
-          "Realtime"
-        ],
-        "summary": "兼容层：确认取消订阅请求",
-        "description": "兼容旧客户端的取消订阅确认接口，不维护持久订阅态。",
-        "operationId": "unsubscribe_realtime_unsubscribe_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SubscriptionRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        },
-        "deprecated": true
-      }
-    },
     "/analysis/analyze": {
       "post": {
         "tags": [
@@ -10863,31 +10781,6 @@
           "parameters"
         ],
         "title": "StrategyInfo"
-      },
-      "SubscriptionRequest": {
-        "properties": {
-          "symbol": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Symbol"
-          },
-          "symbols": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Symbols"
-          }
-        },
-        "type": "object",
-        "title": "SubscriptionRequest",
-        "description": "兼容层订阅请求。"
       },
       "TaskRequest": {
         "properties": {
