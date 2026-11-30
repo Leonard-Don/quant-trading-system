@@ -10,23 +10,6 @@ from typing import Any, Optional
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import ValidationError as PydanticValidationError
 
-from backend.app.api.v1.endpoints.industry._compat import (
-    _append_heatmap_history,
-    _build_heatmap_response_from_history,
-    _build_hot_industry_rank_responses,
-    _get_bootstrap_leader_payload,
-    _get_endpoint_cache,
-    _get_stale_endpoint_cache,
-    _heatmap_history,
-    _heatmap_history_lock,
-    _hydrate_bootstrap_with_cached_leaders,
-    _load_heatmap_history_from_disk,
-    _load_live_heatmap_response,
-    _schedule_heatmap_refresh,
-    _serialize_heatmap_response,
-    _set_endpoint_cache,
-    get_industry_analyzer,
-)
 from backend.app.core.error_handler import AppException
 from backend.app.schemas.industry import (
     HeatmapDataItem,
@@ -37,6 +20,7 @@ from backend.app.schemas.industry import (
     IndustryRankResponse,
     LeaderBoardsResponse,
 )
+from backend.app.services.industry import runtime as industry_runtime
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -55,14 +39,14 @@ _INDUSTRY_WARMUP_ERRORS = (AppException, *_INDUSTRY_ENDPOINT_ERRORS)
 
 
 def _get_heatmap_fallback_response(cache_key: str, days: int) -> Optional[HeatmapResponse]:
-    stale = _get_stale_endpoint_cache(cache_key)
+    stale = industry_runtime._get_stale_endpoint_cache(cache_key)
     if stale is not None:
         logger.warning("Using stale cache for heatmap: %s", cache_key)
         return stale
-    history_result = _build_heatmap_response_from_history(days)
+    history_result = industry_runtime._build_heatmap_response_from_history(days)
     if history_result is not None:
         logger.warning("Using heatmap history snapshot for %s", cache_key)
-        _schedule_heatmap_refresh(days)
+        industry_runtime._schedule_heatmap_refresh(days)
         return history_result
     return None
 
@@ -79,16 +63,16 @@ def get_industry_heatmap(
     cache_key = f"heatmap:v2:{days}"
     try:
         # 端点级缓存
-        cached = _get_endpoint_cache(cache_key)
+        cached = industry_runtime._get_endpoint_cache(cache_key)
         if cached is not None:
             return cached
 
-        history_result = _build_heatmap_response_from_history(days)
+        history_result = industry_runtime._build_heatmap_response_from_history(days)
         if history_result is not None:
-            _schedule_heatmap_refresh(days)
+            industry_runtime._schedule_heatmap_refresh(days)
             return history_result
 
-        return _load_live_heatmap_response(days)
+        return industry_runtime._load_live_heatmap_response(days)
     except HTTPException:
         raise
     except AppException:
@@ -118,9 +102,9 @@ def get_industry_heatmap_history(
 
     用于行业热度模块的历史回放。当前返回服务端近期保留的快照窗口。
     """
-    _load_heatmap_history_from_disk()
-    with _heatmap_history_lock:
-        items = list(_heatmap_history)
+    industry_runtime._load_heatmap_history_from_disk()
+    with industry_runtime._heatmap_history_lock:
+        items = list(industry_runtime._heatmap_history)
 
     if days is not None:
         items = [item for item in items if int(item.get("days", 0) or 0) == days]
@@ -151,9 +135,9 @@ def get_industry_bootstrap(
     per_industry: int = Query(5, ge=1, le=20, description="每个行业选取的龙头数量"),
 ) -> IndustryBootstrapResponse:
     cache_key = f"industry_bootstrap:v2:{days}:{ranking_top_n}:{leader_top_n}:{top_industries}:{per_industry}"
-    cached = _get_endpoint_cache(cache_key)
+    cached = industry_runtime._get_endpoint_cache(cache_key)
     if cached is not None:
-        return _hydrate_bootstrap_with_cached_leaders(
+        return industry_runtime._hydrate_bootstrap_with_cached_leaders(
             cached,
             cache_key,
             leader_top_n,
@@ -163,12 +147,12 @@ def get_industry_bootstrap(
 
     errors: dict[str, str] = {}
     try:
-        analyzer = get_industry_analyzer()
+        analyzer = industry_runtime.get_industry_analyzer()
         heatmap_data = analyzer.get_industry_heatmap_data(days=days)
-        heatmap = _serialize_heatmap_response(heatmap_data)
+        heatmap = industry_runtime._serialize_heatmap_response(heatmap_data)
         if heatmap.industries:
-            _set_endpoint_cache(f"heatmap:v2:{days}", heatmap)
-            _append_heatmap_history(days, heatmap)
+            industry_runtime._set_endpoint_cache(f"heatmap:v2:{days}", heatmap)
+            industry_runtime._append_heatmap_history(days, heatmap)
 
         ranking_rows: list[dict[str, Any]] = []
         hot_industries: list[IndustryRankResponse] = []
@@ -179,7 +163,7 @@ def get_industry_bootstrap(
                 ascending=False,
                 lookback_days=days,
             )
-            hot_industries = _build_hot_industry_rank_responses(
+            hot_industries = industry_runtime._build_hot_industry_rank_responses(
                 analyzer, ranking_rows[:ranking_top_n]
             )
         except _INDUSTRY_WARMUP_ERRORS as exc:
@@ -194,7 +178,7 @@ def get_industry_bootstrap(
                 for row in (leader_source_rows or [])
                 if row.get("industry_name")
             } or None
-            bootstrapped_leaders = _get_bootstrap_leader_payload(
+            bootstrapped_leaders = industry_runtime._get_bootstrap_leader_payload(
                 top_n=leader_top_n,
                 top_industries=top_industries,
                 per_industry=per_industry,
@@ -224,8 +208,8 @@ def get_industry_bootstrap(
             errors=errors,
         )
         if payload.heatmap.industries:
-            _set_endpoint_cache(cache_key, payload)
-        return _hydrate_bootstrap_with_cached_leaders(
+            industry_runtime._set_endpoint_cache(cache_key, payload)
+        return industry_runtime._hydrate_bootstrap_with_cached_leaders(
             payload,
             cache_key,
             leader_top_n,
@@ -235,14 +219,14 @@ def get_industry_bootstrap(
     except HTTPException:
         raise
     except AppException:
-        stale = _get_stale_endpoint_cache(cache_key)
+        stale = industry_runtime._get_stale_endpoint_cache(cache_key)
         if stale is not None:
             logger.warning("Using stale cache for industry bootstrap: %s", cache_key)
             return stale
         raise
     except _INDUSTRY_ENDPOINT_ERRORS as exc:
         logger.error("Error building industry bootstrap payload: %s", exc)
-        stale = _get_stale_endpoint_cache(cache_key)
+        stale = industry_runtime._get_stale_endpoint_cache(cache_key)
         if stale is not None:
             logger.warning("Using stale cache for industry bootstrap: %s", cache_key)
             return stale

@@ -9,28 +9,13 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import ValidationError as PydanticValidationError
 
-from backend.app.api.v1.endpoints.industry._compat import (
-    SIX_DIGIT_SYMBOL_PATTERN,
-    _build_leader_context,
-    _build_leader_detail_fallback,
-    _get_endpoint_cache,
-    _get_matching_parity_cache,
-    _get_parity_cache,
-    _get_stale_endpoint_cache,
-    _get_stale_parity_cache,
-    _leader_detail_error_status,
-    _load_leader_overview_payload,
-    _load_leader_stock_list,
-    _resolve_symbol_with_provider,
-    _set_endpoint_cache,
-    get_leader_scorer,
-)
 from backend.app.core.error_handler import AppException
 from backend.app.schemas.industry import (
     LeaderBoardsResponse,
     LeaderDetailResponse,
     LeaderStockResponse,
 )
+from backend.app.services.industry import runtime as industry_runtime
 from src.analytics.industry_stock_details import (
     has_meaningful_numeric,
     normalize_symbol,
@@ -66,7 +51,7 @@ def get_leader_stocks(
     - hot (热点先锋): 使用独立的 0-100 动量评分，聚焦短期涨势与资金关注度。
     - core (核心资产): 使用 0-100 综合评分，侧重长线基本面与流动性。
     """
-    leaders = _load_leader_stock_list(
+    leaders = industry_runtime._load_leader_stock_list(
         top_n=top_n,
         top_industries=top_industries,
         per_industry=per_industry,
@@ -84,8 +69,10 @@ def get_leader_boards(
     """
     一次性返回核心资产与热点先锋榜单，减少前端冷启动的双请求成本。
     """
-    analyzer, hot_industries, top_industry_names = _build_leader_context(top_industries)
-    return _load_leader_overview_payload(
+    analyzer, hot_industries, top_industry_names = industry_runtime._build_leader_context(
+        top_industries
+    )
+    return industry_runtime._load_leader_overview_payload(
         top_n=top_n,
         top_industries=top_industries,
         per_industry=per_industry,
@@ -109,34 +96,34 @@ def get_leader_detail(
     """
     try:
         requested_symbol = str(symbol or "").strip()
-        parity, matched_symbol, parity_is_stale = _get_matching_parity_cache(
+        parity, matched_symbol, parity_is_stale = industry_runtime._get_matching_parity_cache(
             requested_symbol, score_type
         )
-        if SIX_DIGIT_SYMBOL_PATTERN.fullmatch(matched_symbol or ""):
+        if industry_runtime.SIX_DIGIT_SYMBOL_PATTERN.fullmatch(matched_symbol or ""):
             resolved_symbol = matched_symbol
         else:
-            resolved_symbol = _resolve_symbol_with_provider(requested_symbol)
+            resolved_symbol = industry_runtime._resolve_symbol_with_provider(requested_symbol)
             if parity is None:
-                matched_parity, matched_symbol, matched_is_stale = _get_matching_parity_cache(
-                    resolved_symbol, score_type
+                matched_parity, matched_symbol, matched_is_stale = (
+                    industry_runtime._get_matching_parity_cache(resolved_symbol, score_type)
                 )
                 if matched_parity is not None:
                     parity = matched_parity
                     parity_is_stale = matched_is_stale
-                    if SIX_DIGIT_SYMBOL_PATTERN.fullmatch(matched_symbol or ""):
+                    if industry_runtime.SIX_DIGIT_SYMBOL_PATTERN.fullmatch(matched_symbol or ""):
                         resolved_symbol = matched_symbol
 
         # 端点级缓存
         cache_key = f"leader_detail:v2:{resolved_symbol}:{score_type}"
-        cached = _get_endpoint_cache(cache_key)
+        cached = industry_runtime._get_endpoint_cache(cache_key)
         if cached is not None:
             return cached
 
-        scorer = get_leader_scorer()
+        scorer = industry_runtime.get_leader_scorer()
         detail = scorer.get_leader_detail(resolved_symbol, score_type=score_type)
 
         if "error" in detail:
-            stale_detail = _get_stale_endpoint_cache(cache_key)
+            stale_detail = industry_runtime._get_stale_endpoint_cache(cache_key)
             if stale_detail is not None:
                 logger.warning(
                     "Using stale leader detail cache for %s:%s after scorer error: %s",
@@ -152,7 +139,7 @@ def get_leader_detail(
                     if parity_is_stale
                     else "实时明细暂不可用，当前先展示榜单快照与缓存评分。"
                 )
-                fallback = _build_leader_detail_fallback(
+                fallback = industry_runtime._build_leader_detail_fallback(
                     parity,
                     score_type=score_type,
                     note=fallback_note,
@@ -167,20 +154,20 @@ def get_leader_detail(
                     score_type,
                     detail["error"],
                 )
-                _set_endpoint_cache(cache_key, fallback)
+                industry_runtime._set_endpoint_cache(cache_key, fallback)
                 return fallback
 
             raise HTTPException(
-                status_code=_leader_detail_error_status(detail["error"]),
+                status_code=industry_runtime._leader_detail_error_status(detail["error"]),
                 detail=detail["error"],
             )
 
         # 尝试使用列表端点计算的快照得分来保证前端展示完全一致 (Score Parity)
         # 优先使用独立 parity 缓存（30分钟 TTL），过期后仍作为兜底
         if parity is None:
-            parity = _get_parity_cache(resolved_symbol, score_type)
+            parity = industry_runtime._get_parity_cache(resolved_symbol, score_type)
         if parity is None:
-            parity = _get_stale_parity_cache(resolved_symbol, score_type)
+            parity = industry_runtime._get_stale_parity_cache(resolved_symbol, score_type)
             if parity is not None:
                 parity_is_stale = True
                 logger.info(f"Using stale parity cache for {resolved_symbol}:{score_type}")
@@ -219,7 +206,7 @@ def get_leader_detail(
             degraded=bool(detail.get("degraded", False)),
             note=detail.get("note"),
         )
-        _set_endpoint_cache(cache_key, result)
+        industry_runtime._set_endpoint_cache(cache_key, result)
         return result
     except HTTPException:
         raise

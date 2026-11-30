@@ -21,24 +21,6 @@ from backend.app.api.v1.endpoints._industry_helpers import (
     _classify_industry_lifecycle,
     _cosine_similarity,
 )
-from backend.app.api.v1.endpoints.industry._compat import (
-    _build_full_industry_stock_response,
-    _build_hot_industry_rank_responses,
-    _build_quick_industry_stock_response,
-    _build_trend_summary_from_stock_rows,
-    _get_endpoint_cache,
-    _get_or_create_provider,
-    _get_stale_endpoint_cache,
-    _get_stock_build_status,
-    _get_stock_cache_keys,
-    _load_trend_alignment_stock_rows,
-    _map_industry_etfs,
-    _resolve_industry_profile,
-    _schedule_full_stock_cache_build,
-    _set_endpoint_cache,
-    _should_align_trend_with_stock_rows,
-    get_industry_analyzer,
-)
 from backend.app.core.error_handler import AppException
 from backend.app.schemas.industry import (
     ClusterResponse,
@@ -49,6 +31,7 @@ from backend.app.schemas.industry import (
     IndustryTrendResponse,
     StockResponse,
 )
+from backend.app.services.industry import runtime as industry_runtime
 from backend.app.services.industry_preferences import (
     industry_preferences_store,
 )
@@ -248,26 +231,26 @@ def get_hot_industries(
         cache_key = (
             f"hot:v3:{top_n}:{lookback_days}:{sort_by}:{order}:policy={int(include_policy_flag)}"
         )
-        cached = _get_endpoint_cache(cache_key)
+        cached = industry_runtime._get_endpoint_cache(cache_key)
         if cached is not None:
             return cached
 
-        analyzer = get_industry_analyzer()
+        analyzer = industry_runtime.get_industry_analyzer()
         ascending = order.lower() == "asc"
         hot_industries = analyzer.rank_industries(
             top_n=top_n, sort_by=sort_by, ascending=ascending, lookback_days=lookback_days
         )
-        result = _build_hot_industry_rank_responses(analyzer, hot_industries)
+        result = industry_runtime._build_hot_industry_rank_responses(analyzer, hot_industries)
         if include_policy_flag:
             industry_signals, last_refresh = _load_policy_signal_overlay()
             result = _attach_policy_signal(result, industry_signals, last_refresh)
-        _set_endpoint_cache(cache_key, result)
+        industry_runtime._set_endpoint_cache(cache_key, result)
         return result
     except HTTPException:
         raise
     except _INDUSTRY_ENDPOINT_OPERATIONAL_ERRORS as e:
         logger.error(f"Error getting hot industries: {e}")
-        stale = _get_stale_endpoint_cache(cache_key)
+        stale = industry_runtime._get_stale_endpoint_cache(cache_key)
         if stale is not None:
             logger.warning(f"Using stale cache for hot industries: {cache_key}")
             return stale
@@ -286,18 +269,18 @@ def get_industry_stocks(
     - **industry_name**: 行业名称（如 "电子"、"医药生物"）
     - **top_n**: 返回排名前 N 的股票
     """
-    quick_cache_key, full_cache_key = _get_stock_cache_keys(industry_name, top_n)
+    quick_cache_key, full_cache_key = industry_runtime._get_stock_cache_keys(industry_name, top_n)
     try:
-        full_cached = _get_endpoint_cache(full_cache_key)
+        full_cached = industry_runtime._get_endpoint_cache(full_cache_key)
         if full_cached is not None:
             return full_cached
 
-        quick_cached = _get_endpoint_cache(quick_cache_key)
+        quick_cached = industry_runtime._get_endpoint_cache(quick_cache_key)
         if quick_cached is not None:
-            _schedule_full_stock_cache_build(industry_name, top_n)
+            industry_runtime._schedule_full_stock_cache_build(industry_name, top_n)
             return quick_cached
 
-        provider = _get_or_create_provider()
+        provider = industry_runtime._get_or_create_provider()
         cached_provider_rows = []
         cached_stock_loader = getattr(provider, "get_cached_stock_list_by_industry", None)
         if callable(cached_stock_loader):
@@ -314,43 +297,45 @@ def get_industry_stocks(
                 logger.warning(f"Failed to load cached industry stocks for {industry_name}: {e}")
 
         if cached_provider_rows:
-            quick_result = _build_quick_industry_stock_response(
+            quick_result = industry_runtime._build_quick_industry_stock_response(
                 industry_name,
                 top_n,
                 cached_provider_rows,
                 provider=provider,
                 enable_valuation_backfill=False,
             )
-            _set_endpoint_cache(quick_cache_key, quick_result)
-            _schedule_full_stock_cache_build(industry_name, top_n)
+            industry_runtime._set_endpoint_cache(quick_cache_key, quick_result)
+            industry_runtime._schedule_full_stock_cache_build(industry_name, top_n)
             return quick_result
 
         provider_stocks = provider.get_stock_list_by_industry(industry_name)
 
         # 首次请求优先返回 provider 的原始行业成分股，避免评分排序和估值回填阻塞首屏。
         if provider_stocks:
-            quick_result = _build_quick_industry_stock_response(
+            quick_result = industry_runtime._build_quick_industry_stock_response(
                 industry_name,
                 top_n,
                 provider_stocks,
                 provider=provider,
                 enable_valuation_backfill=True,
             )
-            _set_endpoint_cache(quick_cache_key, quick_result)
-            _schedule_full_stock_cache_build(industry_name, top_n)
+            industry_runtime._set_endpoint_cache(quick_cache_key, quick_result)
+            industry_runtime._schedule_full_stock_cache_build(industry_name, top_n)
             return quick_result
 
         # provider 明细为空时，同步退回完整版构建逻辑，避免接口直接空掉。
-        full_result = _build_full_industry_stock_response(industry_name, top_n, provider=provider)
-        _set_endpoint_cache(full_cache_key, full_result)
+        full_result = industry_runtime._build_full_industry_stock_response(
+            industry_name, top_n, provider=provider
+        )
+        industry_runtime._set_endpoint_cache(full_cache_key, full_result)
         return full_result
     except HTTPException:
         raise
     except _INDUSTRY_ENDPOINT_OPERATIONAL_ERRORS as e:
         logger.error(f"Error getting industry stocks: {e}")
-        stale = _get_stale_endpoint_cache(full_cache_key)
+        stale = industry_runtime._get_stale_endpoint_cache(full_cache_key)
         if stale is None:
-            stale = _get_stale_endpoint_cache(quick_cache_key)
+            stale = industry_runtime._get_stale_endpoint_cache(quick_cache_key)
         if stale is not None:
             logger.warning(
                 f"Using stale cache for industry stocks: {full_cache_key} / {quick_cache_key}"
@@ -366,7 +351,7 @@ def get_industry_stock_build_status(
     industry_name: str,
     top_n: int = Query(20, ge=1, le=100, description="返回前N只股票"),
 ) -> IndustryStockBuildStatusResponse:
-    status = _get_stock_build_status(industry_name, top_n)
+    status = industry_runtime._get_stock_build_status(industry_name, top_n)
     return IndustryStockBuildStatusResponse(**status)
 
 
@@ -379,7 +364,7 @@ async def stream_industry_stock_build_status(
         emitted = None
         started_at = time.time()
         while True:
-            status = _get_stock_build_status(industry_name, top_n)
+            status = industry_runtime._get_stock_build_status(industry_name, top_n)
             payload = json.dumps(status, ensure_ascii=False)
             if payload != emitted:
                 emitted = payload
@@ -396,7 +381,7 @@ async def stream_industry_stock_build_status(
 
 @router.get("/preferences", response_model=IndustryPreferencesResponse)
 def get_industry_preferences(request: Request) -> IndustryPreferencesResponse:
-    profile_id = _resolve_industry_profile(request)
+    profile_id = industry_runtime._resolve_industry_profile(request)
     return IndustryPreferencesResponse(
         **industry_preferences_store.get_preferences(profile_id=profile_id)
     )
@@ -406,7 +391,7 @@ def get_industry_preferences(request: Request) -> IndustryPreferencesResponse:
 def update_industry_preferences(
     payload: IndustryPreferencesResponse, request: Request
 ) -> IndustryPreferencesResponse:
-    profile_id = _resolve_industry_profile(request)
+    profile_id = industry_runtime._resolve_industry_profile(request)
     data = industry_preferences_store.update_preferences(
         payload.model_dump(), profile_id=profile_id
     )
@@ -415,7 +400,7 @@ def update_industry_preferences(
 
 @router.get("/preferences/export")
 def export_industry_preferences(request: Request):
-    profile_id = _resolve_industry_profile(request)
+    profile_id = industry_runtime._resolve_industry_profile(request)
     return JSONResponse(content=industry_preferences_store.get_preferences(profile_id=profile_id))
 
 
@@ -423,7 +408,7 @@ def export_industry_preferences(request: Request):
 def import_industry_preferences(
     payload: IndustryPreferencesResponse, request: Request
 ) -> IndustryPreferencesResponse:
-    profile_id = _resolve_industry_profile(request)
+    profile_id = industry_runtime._resolve_industry_profile(request)
     data = industry_preferences_store.update_preferences(
         payload.model_dump(), profile_id=profile_id
     )
@@ -441,7 +426,7 @@ def get_industry_trend(
     """获取行业趋势分析，包括涨幅/跌幅前5的股票。使用过期缓存时标记 cache_stale。"""
     cache_key = f"trend:v5:{industry_name}:{days}"
     with _trend_lock:
-        cached = _get_endpoint_cache(cache_key)
+        cached = industry_runtime._get_endpoint_cache(cache_key)
         if cached is not None:
             return cached
 
@@ -455,7 +440,7 @@ def get_industry_trend(
 
     if job is not None and job.done():
         return job.result()
-    stale = _get_stale_endpoint_cache(cache_key)
+    stale = industry_runtime._get_stale_endpoint_cache(cache_key)
     if stale is not None:
         return stale.model_copy(update={"cache_stale": True})
     if job is not None and wait([job], timeout=_TREND_WAIT_SECONDS).done:
@@ -469,7 +454,7 @@ def get_industry_trend(
 
 def _build_industry_trend(industry_name: str, days: int, cache_key: str) -> IndustryTrendResponse:
     try:
-        analyzer = get_industry_analyzer()
+        analyzer = industry_runtime.get_industry_analyzer()
         trend_data = analyzer.get_industry_trend(industry_name, days=days)
         skip_alignment = False
 
@@ -523,14 +508,18 @@ def _build_industry_trend(industry_name: str, days: int, cache_key: str) -> Indu
             )
         )
         if should_attempt_alignment:
-            provider = getattr(analyzer, "provider", None) or _get_or_create_provider()
-            aligned_stock_rows = _load_trend_alignment_stock_rows(
+            provider = (
+                getattr(analyzer, "provider", None) or industry_runtime._get_or_create_provider()
+            )
+            aligned_stock_rows = industry_runtime._load_trend_alignment_stock_rows(
                 industry_name,
                 result.expected_stock_count,
                 provider=provider,
             )
-            if _should_align_trend_with_stock_rows(result.model_dump(), aligned_stock_rows):
-                aligned_summary = _build_trend_summary_from_stock_rows(
+            if industry_runtime._should_align_trend_with_stock_rows(
+                result.model_dump(), aligned_stock_rows
+            ):
+                aligned_summary = industry_runtime._build_trend_summary_from_stock_rows(
                     aligned_stock_rows,
                     expected_count=result.expected_stock_count,
                     fallback_total_market_cap=result.total_market_cap,
@@ -542,7 +531,7 @@ def _build_industry_trend(industry_name: str, days: int, cache_key: str) -> Indu
 
         # 2. 如果当前数据降级，尝试使用健康的过期缓存兜底
         if result.degraded:
-            stale = _get_stale_endpoint_cache(cache_key)
+            stale = industry_runtime._get_stale_endpoint_cache(cache_key)
             if stale is not None and not getattr(stale, "degraded", True):
                 logger.warning(
                     f"Trend data degraded for {industry_name}, returning healthy stale cache"
@@ -550,14 +539,14 @@ def _build_industry_trend(industry_name: str, days: int, cache_key: str) -> Indu
                 return stale.model_copy(update={"cache_stale": True})
 
         # 3. 更新缓存（包含健康数据或只能接受的降级数据）
-        _set_endpoint_cache(cache_key, result)
+        industry_runtime._set_endpoint_cache(cache_key, result)
         return result
 
     except HTTPException:
         raise
     except _INDUSTRY_ENDPOINT_OPERATIONAL_ERRORS as e:
         logger.error(f"Error getting industry trend: {e}")
-        stale = _get_stale_endpoint_cache(cache_key)
+        stale = industry_runtime._get_stale_endpoint_cache(cache_key)
         if stale is not None:
             logger.warning(f"Using stale cache for trend: {cache_key}")
             return stale.model_copy(update={"cache_stale": True})
@@ -574,7 +563,7 @@ def get_industry_clusters(
     使用 K-Means 算法将行业聚类为热门组和非热门组。
     """
     try:
-        analyzer = get_industry_analyzer()
+        analyzer = industry_runtime.get_industry_analyzer()
         cluster_data = analyzer.cluster_hot_industries(n_clusters=n_clusters)
 
         return ClusterResponse(
@@ -626,7 +615,7 @@ def get_industry_rotation(
                         status_code=400, detail=f"非法周期参数: {raw_value}"
                     ) from exc
 
-        analyzer = get_industry_analyzer()
+        analyzer = industry_runtime.get_industry_analyzer()
         rotation_data = analyzer.get_industry_rotation(industry_list, requested_periods)
 
         if "error" in rotation_data:
@@ -651,11 +640,11 @@ def get_industry_intelligence(
     lookback_days: int = Query(5, ge=1, le=30, description="热度回看周期"),
 ):
     cache_key = f"industry_intelligence:v1:{top_n}:{lookback_days}"
-    cached = _get_endpoint_cache(cache_key)
+    cached = industry_runtime._get_endpoint_cache(cache_key)
     if cached is not None:
         return cached
     try:
-        analyzer = get_industry_analyzer()
+        analyzer = industry_runtime.get_industry_analyzer()
         rows = analyzer.rank_industries(
             top_n=top_n,
             sort_by="total_score",
@@ -673,7 +662,7 @@ def get_industry_intelligence(
                     "change_pct": row.get("change_pct", 0),
                     "money_flow": row.get("money_flow", 0),
                     "lifecycle": _classify_industry_lifecycle(row),
-                    "etf_mapping": _map_industry_etfs(industry_name),
+                    "etf_mapping": industry_runtime._map_industry_etfs(industry_name),
                     "event_calendar": _build_industry_events(industry_name),
                 }
             )
@@ -685,11 +674,11 @@ def get_industry_intelligence(
                 "generated_at": datetime.now().isoformat(),
             },
         }
-        _set_endpoint_cache(cache_key, result)
+        industry_runtime._set_endpoint_cache(cache_key, result)
         return result
     except Exception as e:
         logger.error(f"Error building industry intelligence: {e}", exc_info=True)
-        stale = _get_stale_endpoint_cache(cache_key)
+        stale = industry_runtime._get_stale_endpoint_cache(cache_key)
         if stale is not None:
             return stale
         raise HTTPException(status_code=500, detail=str(e))
@@ -702,11 +691,11 @@ def get_industry_network(
     min_similarity: float = Query(0.92, ge=0.0, le=1.0, description="最小相似度"),
 ):
     cache_key = f"industry_network:v1:{top_n}:{lookback_days}:{min_similarity}"
-    cached = _get_endpoint_cache(cache_key)
+    cached = industry_runtime._get_endpoint_cache(cache_key)
     if cached is not None:
         return cached
     try:
-        analyzer = get_industry_analyzer()
+        analyzer = industry_runtime.get_industry_analyzer()
         rows = analyzer.rank_industries(
             top_n=top_n,
             sort_by="total_score",
@@ -735,7 +724,7 @@ def get_industry_network(
                     "label": name,
                     "score": round(score, 3),
                     "stage": _classify_industry_lifecycle(row)["stage"],
-                    "etfs": _map_industry_etfs(name)[:2],
+                    "etfs": industry_runtime._map_industry_etfs(name)[:2],
                 }
             )
 
@@ -767,11 +756,11 @@ def get_industry_network(
                 },
             },
         }
-        _set_endpoint_cache(cache_key, result)
+        industry_runtime._set_endpoint_cache(cache_key, result)
         return result
     except Exception as e:
         logger.error(f"Error building industry network: {e}", exc_info=True)
-        stale = _get_stale_endpoint_cache(cache_key)
+        stale = industry_runtime._get_stale_endpoint_cache(cache_key)
         if stale is not None:
             return stale
         raise HTTPException(status_code=500, detail=str(e))
@@ -826,7 +815,7 @@ def _probe_industry_health():
 
     # 判断当前活跃的 provider
     try:
-        provider = _get_or_create_provider()
+        provider = industry_runtime._get_or_create_provider()
     except Exception:
         provider = None
     provider_name = "未初始化"
@@ -956,7 +945,7 @@ def _probe_industry_health():
 
     # Sina fallback 状态
     try:
-        analyzer = get_industry_analyzer()
+        analyzer = industry_runtime.get_industry_analyzer()
     except Exception:
         analyzer = None
     has_sina_fallback = bool(analyzer and hasattr(analyzer, "_sina_fallback"))

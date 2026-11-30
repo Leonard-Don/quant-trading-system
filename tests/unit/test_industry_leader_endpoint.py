@@ -1,4 +1,5 @@
 import threading
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import pandas as pd
@@ -6,17 +7,20 @@ import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
-from backend.app.api.v1.endpoints import industry as industry_endpoint
 from backend.app.api.v1.endpoints.industry import (
-    heatmap as heatmap_endpoint,
     leaders as leaders_endpoint,
+    rotation as rotation_endpoint,
+    router as industry_router,
 )
 from backend.app.core.error_handler import register_exception_handlers
 from backend.app.schemas.industry import (
+    HeatmapResponse,
     IndustryBootstrapResponse,
     LeaderBoardsResponse,
     LeaderStockResponse,
+    StockResponse,
 )
+from backend.app.services.industry import runtime as industry_runtime
 
 
 class _FakeProvider:
@@ -47,21 +51,23 @@ class _FakeAnalyzer:
         self.provider = _FakeProvider()
 
     def rank_industries(self, top_n=5, sort_by="total_score", ascending=False, lookback_days=5):
-        return [{
-            "rank": 1,
-            "industry_name": "测试行业",
-            "score": 91.2,
-            "momentum": 4.2,
-            "change_pct": 4.2,
-            "money_flow": 120000000,
-            "flow_strength": 0.64,
-            "industry_volatility": 1.2,
-            "industry_volatility_source": "historical_index",
-            "stock_count": 2,
-            "total_market_cap": 180000000000,
-            "market_cap_source": "snapshot_manual",
-            "mini_trend": [98.2, 99.4, 100.7],
-        }]
+        return [
+            {
+                "rank": 1,
+                "industry_name": "测试行业",
+                "score": 91.2,
+                "momentum": 4.2,
+                "change_pct": 4.2,
+                "money_flow": 120000000,
+                "flow_strength": 0.64,
+                "industry_volatility": 1.2,
+                "industry_volatility_source": "historical_index",
+                "stock_count": 2,
+                "total_market_cap": 180000000000,
+                "market_cap_source": "snapshot_manual",
+                "mini_trend": [98.2, 99.4, 100.7],
+            }
+        ]
 
     def build_rank_score_breakdown(self, row):
         return [{"key": "money_flow", "score": 72.0}]
@@ -141,7 +147,7 @@ class _CountingStockAnalyzer(_FakeAnalyzer):
 def _client_for_industry_with_error_handlers() -> TestClient:
     app = FastAPI()
     register_exception_handlers(app)
-    app.include_router(industry_endpoint.router, prefix="/industry")
+    app.include_router(industry_router, prefix="/industry")
     return TestClient(app)
 
 
@@ -196,7 +202,9 @@ class _FakeScorer:
             "median_pe": 0,
         }
 
-    def score_stock_from_snapshot(self, snapshot, enrich_financial=False, score_type="core", **kwargs):
+    def score_stock_from_snapshot(
+        self, snapshot, enrich_financial=False, score_type="core", **kwargs
+    ):
         return {
             "symbol": snapshot.get("symbol", "000001"),
             "name": snapshot.get("name", snapshot["symbol"]),
@@ -274,13 +282,13 @@ class _FakeScorer:
 
 
 def test_get_leader_stocks_core_allows_none_roe(monkeypatch):
-    industry_endpoint._endpoint_cache.clear()
-    industry_endpoint._parity_cache.clear()
+    industry_runtime._endpoint_cache.clear()
+    industry_runtime._parity_cache.clear()
 
-    monkeypatch.setattr(industry_endpoint, "get_industry_analyzer", lambda: _FakeAnalyzer())
-    monkeypatch.setattr(industry_endpoint, "get_leader_scorer", lambda: _FakeScorer())
+    monkeypatch.setattr(industry_runtime, "get_industry_analyzer", lambda: _FakeAnalyzer())
+    monkeypatch.setattr(industry_runtime, "get_leader_scorer", lambda: _FakeScorer())
 
-    leaders = industry_endpoint.get_leader_stocks(
+    leaders = leaders_endpoint.get_leader_stocks(
         top_n=5,
         top_industries=1,
         per_industry=1,
@@ -294,13 +302,13 @@ def test_get_leader_stocks_core_allows_none_roe(monkeypatch):
 
 
 def test_get_leader_stocks_hot_backfills_when_heatmap_underfilled(monkeypatch):
-    industry_endpoint._endpoint_cache.clear()
-    industry_endpoint._parity_cache.clear()
+    industry_runtime._endpoint_cache.clear()
+    industry_runtime._parity_cache.clear()
 
-    monkeypatch.setattr(industry_endpoint, "get_industry_analyzer", lambda: _FakeAnalyzer())
-    monkeypatch.setattr(industry_endpoint, "get_leader_scorer", lambda: _FakeScorer())
+    monkeypatch.setattr(industry_runtime, "get_industry_analyzer", lambda: _FakeAnalyzer())
+    monkeypatch.setattr(industry_runtime, "get_leader_scorer", lambda: _FakeScorer())
 
-    leaders = industry_endpoint.get_leader_stocks(
+    leaders = leaders_endpoint.get_leader_stocks(
         top_n=3,
         top_industries=1,
         per_industry=3,
@@ -314,8 +322,8 @@ def test_get_leader_stocks_hot_backfills_when_heatmap_underfilled(monkeypatch):
 
 
 def test_get_leader_stocks_core_prefers_cached_provider_snapshot(monkeypatch):
-    industry_endpoint._endpoint_cache.clear()
-    industry_endpoint._parity_cache.clear()
+    industry_runtime._endpoint_cache.clear()
+    industry_runtime._parity_cache.clear()
 
     cached_provider_stocks = [
         {
@@ -341,16 +349,18 @@ def test_get_leader_stocks_core_prefers_cached_provider_snapshot(monkeypatch):
             return cached_provider_stocks
 
         def get_stock_list_by_industry(self, industry_name, *args, **kwargs):
-            raise AssertionError("live provider fetch should not run when cached leader snapshot exists")
+            raise AssertionError(
+                "live provider fetch should not run when cached leader snapshot exists"
+            )
 
     class _CachedLeaderAnalyzer(_FakeAnalyzer):
         def __init__(self):
             self.provider = _CachedLeaderProvider()
 
-    monkeypatch.setattr(industry_endpoint, "get_industry_analyzer", lambda: _CachedLeaderAnalyzer())
-    monkeypatch.setattr(industry_endpoint, "get_leader_scorer", lambda: _FakeScorer())
+    monkeypatch.setattr(industry_runtime, "get_industry_analyzer", lambda: _CachedLeaderAnalyzer())
+    monkeypatch.setattr(industry_runtime, "get_leader_scorer", lambda: _FakeScorer())
 
-    leaders = industry_endpoint.get_leader_stocks(
+    leaders = leaders_endpoint.get_leader_stocks(
         top_n=2,
         top_industries=1,
         per_industry=2,
@@ -362,8 +372,8 @@ def test_get_leader_stocks_core_prefers_cached_provider_snapshot(monkeypatch):
 
 
 def test_get_leader_stocks_hot_prefers_leading_stock_lookup_before_symbol_resolve(monkeypatch):
-    industry_endpoint._endpoint_cache.clear()
-    industry_endpoint._parity_cache.clear()
+    industry_runtime._endpoint_cache.clear()
+    industry_runtime._parity_cache.clear()
 
     class _CachedValuationProvider(_FakeProvider):
         def get_stock_valuation(self, symbol, cached_only=False):
@@ -388,16 +398,20 @@ def test_get_leader_stocks_hot_prefers_leading_stock_lookup_before_symbol_resolv
                 ]
             )
 
-    monkeypatch.setattr(industry_endpoint, "get_industry_analyzer", lambda: _LookupAnalyzer())
-    monkeypatch.setattr(industry_endpoint, "get_leader_scorer", lambda: _FakeScorer())
-    monkeypatch.setattr(industry_endpoint, "_build_leading_stock_symbol_lookup", lambda: {"重庆银行": "601963"})
+    monkeypatch.setattr(industry_runtime, "get_industry_analyzer", lambda: _LookupAnalyzer())
+    monkeypatch.setattr(industry_runtime, "get_leader_scorer", lambda: _FakeScorer())
     monkeypatch.setattr(
-        industry_endpoint,
+        industry_runtime, "_build_leading_stock_symbol_lookup", lambda: {"重庆银行": "601963"}
+    )
+    monkeypatch.setattr(
+        industry_runtime,
         "_resolve_symbol_with_provider",
-        lambda symbol: (_ for _ in ()).throw(AssertionError("symbol resolver should not run when lookup hit")),
+        lambda symbol: (_ for _ in ()).throw(
+            AssertionError("symbol resolver should not run when lookup hit")
+        ),
     )
 
-    leaders = industry_endpoint.get_leader_stocks(
+    leaders = leaders_endpoint.get_leader_stocks(
         top_n=1,
         top_industries=1,
         per_industry=1,
@@ -411,15 +425,15 @@ def test_get_leader_stocks_hot_prefers_leading_stock_lookup_before_symbol_resolv
 
 
 def test_leader_boards_overview_reuses_shared_industry_ranking(monkeypatch):
-    industry_endpoint._endpoint_cache.clear()
-    industry_endpoint._parity_cache.clear()
+    industry_runtime._endpoint_cache.clear()
+    industry_runtime._parity_cache.clear()
 
     analyzer = _CountingAnalyzer()
-    monkeypatch.setattr(industry_endpoint, "get_industry_analyzer", lambda: analyzer)
-    monkeypatch.setattr(industry_endpoint, "get_leader_scorer", lambda: _FakeScorer())
+    monkeypatch.setattr(industry_runtime, "get_industry_analyzer", lambda: analyzer)
+    monkeypatch.setattr(industry_runtime, "get_leader_scorer", lambda: _FakeScorer())
 
     app = FastAPI()
-    app.include_router(industry_endpoint.router, prefix="/industry")
+    app.include_router(industry_router, prefix="/industry")
     client = TestClient(app)
 
     response = client.get(
@@ -438,15 +452,15 @@ def test_leader_boards_overview_reuses_shared_industry_ranking(monkeypatch):
 
 
 def test_leader_boards_overview_reuses_provider_stock_fetch_between_core_and_hot(monkeypatch):
-    industry_endpoint._endpoint_cache.clear()
-    industry_endpoint._parity_cache.clear()
+    industry_runtime._endpoint_cache.clear()
+    industry_runtime._parity_cache.clear()
 
     analyzer = _CountingStockAnalyzer()
-    monkeypatch.setattr(industry_endpoint, "get_industry_analyzer", lambda: analyzer)
-    monkeypatch.setattr(industry_endpoint, "get_leader_scorer", lambda: _FakeScorer())
+    monkeypatch.setattr(industry_runtime, "get_industry_analyzer", lambda: analyzer)
+    monkeypatch.setattr(industry_runtime, "get_leader_scorer", lambda: _FakeScorer())
 
     app = FastAPI()
-    app.include_router(industry_endpoint.router, prefix="/industry")
+    app.include_router(industry_router, prefix="/industry")
     client = TestClient(app)
 
     response = client.get(
@@ -462,8 +476,8 @@ def test_leader_boards_overview_reuses_provider_stock_fetch_between_core_and_hot
 
 
 def test_compute_core_leader_stocks_avoids_threadpool_for_local_snapshot_path(monkeypatch):
-    industry_endpoint._endpoint_cache.clear()
-    industry_endpoint._parity_cache.clear()
+    industry_runtime._endpoint_cache.clear()
+    industry_runtime._parity_cache.clear()
 
     analyzer = _FakeAnalyzer()
     analyzer.provider = _SnapshotWarmupProvider()
@@ -472,10 +486,10 @@ def test_compute_core_leader_stocks_avoids_threadpool_for_local_snapshot_path(mo
     def _threadpool_should_not_run(*args, **kwargs):
         raise AssertionError("core leader path should stay serial for local snapshots")
 
-    monkeypatch.setattr(industry_endpoint, "ThreadPoolExecutor", _threadpool_should_not_run)
-    monkeypatch.setattr(industry_endpoint, "get_leader_scorer", lambda: _FakeScorer())
+    monkeypatch.setattr(industry_runtime, "ThreadPoolExecutor", _threadpool_should_not_run)
+    monkeypatch.setattr(industry_runtime, "get_leader_scorer", lambda: _FakeScorer())
 
-    leaders = industry_endpoint._compute_core_leader_stocks(
+    leaders = industry_runtime._compute_core_leader_stocks(
         analyzer,
         hot_industries,
         top_n=2,
@@ -489,8 +503,8 @@ def test_compute_core_leader_stocks_avoids_threadpool_for_local_snapshot_path(mo
 
 
 def test_build_leading_stock_symbol_lookup_prefers_persistent_sina_list(monkeypatch):
-    industry_endpoint._leading_stock_symbol_lookup_cache.clear()
-    industry_endpoint._leading_stock_symbol_lookup_cache_time = 0
+    industry_runtime._leading_stock_symbol_lookup_cache.clear()
+    industry_runtime._leading_stock_symbol_lookup_cache_time = 0
 
     persistent_df = pd.DataFrame(
         [
@@ -505,40 +519,42 @@ def test_build_leading_stock_symbol_lookup_prefers_persistent_sina_list(monkeypa
 
     class _DeadSinaProvider:
         def get_industry_list(self):
-            raise AssertionError("live sina industry list should not run when persistent cache exists")
+            raise AssertionError(
+                "live sina industry list should not run when persistent cache exists"
+            )
 
     class _Provider:
         sina = _DeadSinaProvider()
 
-    monkeypatch.setattr(industry_endpoint, "_get_or_create_provider", lambda: _Provider())
+    monkeypatch.setattr(industry_runtime, "_get_or_create_provider", lambda: _Provider())
     monkeypatch.setattr(
         "src.data.providers.sina_provider.SinaFinanceProvider._load_persistent_industry_list",
         lambda: persistent_df,
     )
 
-    lookup = industry_endpoint._build_leading_stock_symbol_lookup()
+    lookup = industry_runtime._build_leading_stock_symbol_lookup()
 
     assert lookup == {"重庆银行": "601963"}
 
 
 def test_leader_boards_overview_schedules_snapshot_prewarm(monkeypatch):
-    industry_endpoint._endpoint_cache.clear()
-    industry_endpoint._parity_cache.clear()
+    industry_runtime._endpoint_cache.clear()
+    industry_runtime._parity_cache.clear()
 
     analyzer = _CountingAnalyzer()
     scheduled = {}
 
-    monkeypatch.setattr(industry_endpoint, "get_industry_analyzer", lambda: analyzer)
-    monkeypatch.setattr(industry_endpoint, "get_leader_scorer", lambda: _FakeScorer())
+    monkeypatch.setattr(industry_runtime, "get_industry_analyzer", lambda: analyzer)
+    monkeypatch.setattr(industry_runtime, "get_leader_scorer", lambda: _FakeScorer())
 
     def _fake_schedule(analyzer_arg, hot_industries):
         scheduled["analyzer"] = analyzer_arg
         scheduled["hot_industries"] = hot_industries
 
-    monkeypatch.setattr(industry_endpoint, "_schedule_leader_stock_snapshot_prewarm", _fake_schedule)
+    monkeypatch.setattr(industry_runtime, "_schedule_leader_stock_snapshot_prewarm", _fake_schedule)
 
     app = FastAPI()
-    app.include_router(industry_endpoint.router, prefix="/industry")
+    app.include_router(industry_router, prefix="/industry")
     client = TestClient(app)
 
     response = client.get(
@@ -555,7 +571,7 @@ def test_prewarm_leader_stock_snapshot_uses_akshare_provider_when_cache_missing(
     analyzer = _FakeAnalyzer()
     analyzer.provider = _SnapshotWarmupProvider()
 
-    industry_endpoint._prewarm_leader_stock_snapshot("测试行业", analyzer)
+    industry_runtime._prewarm_leader_stock_snapshot("测试行业", analyzer)
 
     assert analyzer.provider.akshare.persist_stock_list_snapshot.called
     assert analyzer.provider.akshare.cached_calls == 0
@@ -563,8 +579,8 @@ def test_prewarm_leader_stock_snapshot_uses_akshare_provider_when_cache_missing(
 
 
 def test_compute_hot_leader_stocks_backfills_from_provider_before_full_scorer(monkeypatch):
-    industry_endpoint._endpoint_cache.clear()
-    industry_endpoint._parity_cache.clear()
+    industry_runtime._endpoint_cache.clear()
+    industry_runtime._parity_cache.clear()
 
     analyzer = _CountingStockAnalyzer()
 
@@ -586,13 +602,15 @@ def test_compute_hot_leader_stocks_backfills_from_provider_before_full_scorer(mo
 
     class _NoHeavyFallbackScorer(_FakeScorer):
         def get_leader_stocks(self, hot_industries, top_per_industry=5, score_type="hot"):
-            raise AssertionError("full scorer fallback should not run when provider backfill is available")
+            raise AssertionError(
+                "full scorer fallback should not run when provider backfill is available"
+            )
 
-    monkeypatch.setattr(industry_endpoint, "get_leader_scorer", lambda: _NoHeavyFallbackScorer())
-    monkeypatch.setattr(industry_endpoint, "_build_leading_stock_symbol_lookup", dict)
-    monkeypatch.setattr(industry_endpoint, "_resolve_symbol_with_provider", lambda symbol: symbol)
+    monkeypatch.setattr(industry_runtime, "get_leader_scorer", lambda: _NoHeavyFallbackScorer())
+    monkeypatch.setattr(industry_runtime, "_build_leading_stock_symbol_lookup", dict)
+    monkeypatch.setattr(industry_runtime, "_resolve_symbol_with_provider", lambda symbol: symbol)
 
-    leaders = industry_endpoint._compute_hot_leader_stocks(
+    leaders = industry_runtime._compute_hot_leader_stocks(
         analyzer=analyzer,
         hot_industries=[{"industry_name": "测试行业"}],
         top_industry_names={"测试行业"},
@@ -607,11 +625,13 @@ def test_compute_hot_leader_stocks_backfills_from_provider_before_full_scorer(mo
 
 
 def test_compute_hot_leader_stocks_prefers_lightweight_money_flow_loader(monkeypatch):
-    industry_endpoint._endpoint_cache.clear()
-    industry_endpoint._parity_cache.clear()
+    industry_runtime._endpoint_cache.clear()
+    industry_runtime._parity_cache.clear()
 
     analyzer = _CountingStockAnalyzer()
-    analyzer.analyze_money_flow = MagicMock(side_effect=AssertionError("full money flow should not run"))
+    analyzer.analyze_money_flow = MagicMock(
+        side_effect=AssertionError("full money flow should not run")
+    )
     analyzer._load_lightweight_money_flow = MagicMock(
         return_value=pd.DataFrame(
             [
@@ -627,11 +647,11 @@ def test_compute_hot_leader_stocks_prefers_lightweight_money_flow_loader(monkeyp
         )
     )
 
-    monkeypatch.setattr(industry_endpoint, "get_leader_scorer", lambda: _FakeScorer())
-    monkeypatch.setattr(industry_endpoint, "_build_leading_stock_symbol_lookup", dict)
-    monkeypatch.setattr(industry_endpoint, "_resolve_symbol_with_provider", lambda symbol: symbol)
+    monkeypatch.setattr(industry_runtime, "get_leader_scorer", lambda: _FakeScorer())
+    monkeypatch.setattr(industry_runtime, "_build_leading_stock_symbol_lookup", dict)
+    monkeypatch.setattr(industry_runtime, "_resolve_symbol_with_provider", lambda symbol: symbol)
 
-    leaders = industry_endpoint._compute_hot_leader_stocks(
+    leaders = industry_runtime._compute_hot_leader_stocks(
         analyzer=analyzer,
         hot_industries=[{"industry_name": "测试行业"}],
         top_industry_names={"测试行业"},
@@ -655,21 +675,23 @@ def test_extract_leading_stock_symbol_lookup_keeps_first_valid_symbol_and_skips_
         ]
     )
 
-    lookup = industry_endpoint._extract_leading_stock_symbol_lookup(industries)
+    lookup = industry_runtime._extract_leading_stock_symbol_lookup(industries)
 
     assert lookup == {"重庆银行": "601963"}
 
 
 def test_industry_bootstrap_reuses_shared_industry_ranking(monkeypatch):
-    industry_endpoint._endpoint_cache.clear()
-    industry_endpoint._parity_cache.clear()
+    industry_runtime._endpoint_cache.clear()
+    industry_runtime._parity_cache.clear()
 
     analyzer = _CountingAnalyzer()
-    monkeypatch.setattr(industry_endpoint, "get_industry_analyzer", lambda: analyzer)
-    monkeypatch.setattr(industry_endpoint, "get_leader_scorer", lambda: _FakeScorer())
-    monkeypatch.setattr(industry_endpoint, "_build_leading_stock_symbol_lookup", lambda: {"测试龙头": "000001"})
-    industry_endpoint._set_endpoint_cache(
-        industry_endpoint._get_leader_overview_cache_key(3, 1, 3),
+    monkeypatch.setattr(industry_runtime, "get_industry_analyzer", lambda: analyzer)
+    monkeypatch.setattr(industry_runtime, "get_leader_scorer", lambda: _FakeScorer())
+    monkeypatch.setattr(
+        industry_runtime, "_build_leading_stock_symbol_lookup", lambda: {"测试龙头": "000001"}
+    )
+    industry_runtime._set_endpoint_cache(
+        industry_runtime._get_leader_overview_cache_key(3, 1, 3),
         LeaderBoardsResponse(
             core=[
                 LeaderStockResponse(
@@ -703,12 +725,18 @@ def test_industry_bootstrap_reuses_shared_industry_ranking(monkeypatch):
     )
 
     app = FastAPI()
-    app.include_router(industry_endpoint.router, prefix="/industry")
+    app.include_router(industry_router, prefix="/industry")
     client = TestClient(app)
 
     response = client.get(
         "/industry/bootstrap",
-        params={"days": 5, "ranking_top_n": 20, "leader_top_n": 3, "top_industries": 1, "per_industry": 3},
+        params={
+            "days": 5,
+            "ranking_top_n": 20,
+            "leader_top_n": 3,
+            "top_industries": 1,
+            "per_industry": 3,
+        },
     )
 
     assert response.status_code == 200
@@ -723,7 +751,7 @@ def test_industry_bootstrap_reuses_shared_industry_ranking(monkeypatch):
 
 
 def test_heatmap_endpoint_returns_history_snapshot_before_live_fetch(monkeypatch):
-    industry_endpoint._endpoint_cache.clear()
+    industry_runtime._endpoint_cache.clear()
 
     heatmap_payload = _FakeAnalyzer().get_industry_heatmap_data(days=1)
     history_entry = {
@@ -741,13 +769,17 @@ def test_heatmap_endpoint_returns_history_snapshot_before_live_fetch(monkeypatch
         def get_industry_heatmap_data(self, days=5):
             raise AssertionError("live heatmap fetch should be deferred when history is available")
 
-    monkeypatch.setattr(industry_endpoint, "_heatmap_history", [history_entry])
-    monkeypatch.setattr(industry_endpoint, "_heatmap_history_loaded", True)
-    monkeypatch.setattr(industry_endpoint, "get_industry_analyzer", lambda: _LiveAnalyzerShouldNotBlock())
-    monkeypatch.setattr(industry_endpoint, "_schedule_heatmap_refresh", lambda days: scheduled.append(days))
+    monkeypatch.setattr(industry_runtime, "_heatmap_history", [history_entry])
+    monkeypatch.setattr(industry_runtime, "_heatmap_history_loaded", True)
+    monkeypatch.setattr(
+        industry_runtime, "get_industry_analyzer", lambda: _LiveAnalyzerShouldNotBlock()
+    )
+    monkeypatch.setattr(
+        industry_runtime, "_schedule_heatmap_refresh", lambda days: scheduled.append(days)
+    )
 
     app = FastAPI()
-    app.include_router(industry_endpoint.router, prefix="/industry")
+    app.include_router(industry_router, prefix="/industry")
     client = TestClient(app)
 
     response = client.get("/industry/industries/heatmap", params={"days": 1})
@@ -758,11 +790,33 @@ def test_heatmap_endpoint_returns_history_snapshot_before_live_fetch(monkeypatch
     assert scheduled == [1]
 
 
+def test_heatmap_history_loads_from_disk_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    history = tmp_path / "history.json"
+    history.write_text('[{"snapshot_id": "initial", "days": 5}]', encoding="utf-8")
+    monkeypatch.setattr(industry_runtime, "_HEATMAP_HISTORY_FILE", history)
+    monkeypatch.setattr(industry_runtime, "_heatmap_history", [])
+    monkeypatch.setattr(industry_runtime, "_heatmap_history_loaded", False)
+    app = FastAPI()
+    app.include_router(industry_router, prefix="/industry")
+
+    with TestClient(app) as client:
+        initial = client.get("/industry/industries/heatmap/history")
+        assert initial.status_code == 200
+        assert [item["snapshot_id"] for item in initial.json()["items"]] == ["initial"]
+
+        history.write_text("[]", encoding="utf-8")
+        repeated = client.get("/industry/industries/heatmap/history")
+        assert repeated.status_code == 200
+        assert repeated.json() == initial.json()
+
+
 def test_heatmap_live_failure_uses_history_fallback_when_available(monkeypatch):
-    industry_endpoint._endpoint_cache.clear()
+    industry_runtime._endpoint_cache.clear()
 
     heatmap_payload = _FakeAnalyzer().get_industry_heatmap_data(days=1)
-    fallback = industry_endpoint.HeatmapResponse(
+    fallback = HeatmapResponse(
         industries=heatmap_payload["industries"],
         max_value=heatmap_payload["max_value"],
         min_value=heatmap_payload["min_value"],
@@ -776,23 +830,23 @@ def test_heatmap_live_failure_uses_history_fallback_when_available(monkeypatch):
         return fallback if len(history_attempts) > 1 else None
 
     monkeypatch.setattr(
-        heatmap_endpoint,
+        industry_runtime,
         "_build_heatmap_response_from_history",
         _history_after_live_failure,
     )
     monkeypatch.setattr(
-        heatmap_endpoint,
+        industry_runtime,
         "_load_live_heatmap_response",
         lambda days: (_ for _ in ()).throw(RuntimeError("live provider unavailable")),
     )
     monkeypatch.setattr(
-        heatmap_endpoint,
+        industry_runtime,
         "_schedule_heatmap_refresh",
         lambda days: scheduled.append(days),
     )
 
     app = FastAPI()
-    app.include_router(industry_endpoint.router, prefix="/industry")
+    app.include_router(industry_router, prefix="/industry")
     client = TestClient(app)
 
     response = client.get("/industry/industries/heatmap", params={"days": 1})
@@ -805,31 +859,31 @@ def test_heatmap_live_failure_uses_history_fallback_when_available(monkeypatch):
 
 
 def test_heatmap_live_failure_uses_stale_cache_before_history(monkeypatch):
-    industry_endpoint._endpoint_cache.clear()
+    industry_runtime._endpoint_cache.clear()
 
     heatmap_payload = _FakeAnalyzer().get_industry_heatmap_data(days=1)
-    stale = industry_endpoint.HeatmapResponse(
+    stale = HeatmapResponse(
         industries=heatmap_payload["industries"],
         max_value=heatmap_payload["max_value"],
         min_value=heatmap_payload["min_value"],
         update_time=heatmap_payload["update_time"],
     )
-    industry_endpoint._endpoint_cache["heatmap:v2:1"] = {"data": stale, "ts": 0}
+    industry_runtime._endpoint_cache["heatmap:v2:1"] = {"data": stale, "ts": 0}
     history_attempts = []
 
     monkeypatch.setattr(
-        heatmap_endpoint,
+        industry_runtime,
         "_build_heatmap_response_from_history",
         lambda days: history_attempts.append(days) or None,
     )
     monkeypatch.setattr(
-        heatmap_endpoint,
+        industry_runtime,
         "_load_live_heatmap_response",
         lambda days: (_ for _ in ()).throw(RuntimeError("live provider unavailable")),
     )
 
     app = FastAPI()
-    app.include_router(industry_endpoint.router, prefix="/industry")
+    app.include_router(industry_router, prefix="/industry")
     client = TestClient(app)
 
     response = client.get("/industry/industries/heatmap", params={"days": 1})
@@ -841,15 +895,15 @@ def test_heatmap_live_failure_uses_stale_cache_before_history(monkeypatch):
 
 
 def test_heatmap_true_failure_uses_structured_app_exception(monkeypatch):
-    industry_endpoint._endpoint_cache.clear()
+    industry_runtime._endpoint_cache.clear()
 
     monkeypatch.setattr(
-        heatmap_endpoint,
+        industry_runtime,
         "_build_heatmap_response_from_history",
         lambda days: None,
     )
     monkeypatch.setattr(
-        heatmap_endpoint,
+        industry_runtime,
         "_load_live_heatmap_response",
         lambda days: (_ for _ in ()).throw(RuntimeError("live provider unavailable")),
     )
@@ -866,14 +920,14 @@ def test_heatmap_true_failure_uses_structured_app_exception(monkeypatch):
 
 
 def test_industry_bootstrap_true_failure_uses_structured_app_exception(monkeypatch):
-    industry_endpoint._endpoint_cache.clear()
+    industry_runtime._endpoint_cache.clear()
 
     class _FailingHeatmapAnalyzer(_FakeAnalyzer):
         def get_industry_heatmap_data(self, days=5):
             raise RuntimeError("bootstrap heatmap unavailable")
 
     monkeypatch.setattr(
-        heatmap_endpoint,
+        industry_runtime,
         "get_industry_analyzer",
         lambda: _FailingHeatmapAnalyzer(),
     )
@@ -882,7 +936,13 @@ def test_industry_bootstrap_true_failure_uses_structured_app_exception(monkeypat
 
     response = client.get(
         "/industry/bootstrap",
-        params={"days": 5, "ranking_top_n": 20, "leader_top_n": 3, "top_industries": 1, "per_industry": 3},
+        params={
+            "days": 5,
+            "ranking_top_n": 20,
+            "leader_top_n": 3,
+            "top_industries": 1,
+            "per_industry": 3,
+        },
     )
 
     assert response.status_code == 500
@@ -893,29 +953,37 @@ def test_industry_bootstrap_true_failure_uses_structured_app_exception(monkeypat
 
 
 def test_industry_bootstrap_schedules_leader_warmup_when_overview_missing(monkeypatch):
-    industry_endpoint._endpoint_cache.clear()
-    industry_endpoint._parity_cache.clear()
+    industry_runtime._endpoint_cache.clear()
+    industry_runtime._parity_cache.clear()
 
     analyzer = _CountingAnalyzer()
     scheduled = {}
 
-    monkeypatch.setattr(industry_endpoint, "get_industry_analyzer", lambda: analyzer)
-    monkeypatch.setattr(industry_endpoint, "get_leader_scorer", lambda: _FakeScorer())
-    monkeypatch.setattr(industry_endpoint, "_build_leading_stock_symbol_lookup", lambda: {"测试龙头": "000001"})
+    monkeypatch.setattr(industry_runtime, "get_industry_analyzer", lambda: analyzer)
+    monkeypatch.setattr(industry_runtime, "get_leader_scorer", lambda: _FakeScorer())
+    monkeypatch.setattr(
+        industry_runtime, "_build_leading_stock_symbol_lookup", lambda: {"测试龙头": "000001"}
+    )
 
     def _fake_schedule(**kwargs):
         scheduled["kwargs"] = kwargs
         return object()
 
-    monkeypatch.setattr(industry_endpoint, "_schedule_leader_overview_build", _fake_schedule)
+    monkeypatch.setattr(industry_runtime, "_schedule_leader_overview_build", _fake_schedule)
 
     app = FastAPI()
-    app.include_router(industry_endpoint.router, prefix="/industry")
+    app.include_router(industry_router, prefix="/industry")
     client = TestClient(app)
 
     response = client.get(
         "/industry/bootstrap",
-        params={"days": 5, "ranking_top_n": 20, "leader_top_n": 3, "top_industries": 1, "per_industry": 3},
+        params={
+            "days": 5,
+            "ranking_top_n": 20,
+            "leader_top_n": 3,
+            "top_industries": 1,
+            "per_industry": 3,
+        },
     )
 
     assert response.status_code == 200
@@ -931,13 +999,13 @@ def test_industry_bootstrap_schedules_leader_warmup_when_overview_missing(monkey
 
 
 def test_industry_bootstrap_cached_partial_payload_hydrates_ready_leader_overview():
-    industry_endpoint._endpoint_cache.clear()
-    industry_endpoint._parity_cache.clear()
+    industry_runtime._endpoint_cache.clear()
+    industry_runtime._parity_cache.clear()
 
     bootstrap_cache_key = "industry_bootstrap:v2:5:20:3:1:3"
-    overview_cache_key = industry_endpoint._get_leader_overview_cache_key(3, 1, 3)
+    overview_cache_key = industry_runtime._get_leader_overview_cache_key(3, 1, 3)
 
-    industry_endpoint._set_endpoint_cache(
+    industry_runtime._set_endpoint_cache(
         bootstrap_cache_key,
         IndustryBootstrapResponse(
             days=5,
@@ -986,7 +1054,7 @@ def test_industry_bootstrap_cached_partial_payload_hydrates_ready_leader_overvie
             errors={"leaders": "龙头股榜单预热中"},
         ),
     )
-    industry_endpoint._set_endpoint_cache(
+    industry_runtime._set_endpoint_cache(
         overview_cache_key,
         LeaderBoardsResponse(
             core=[
@@ -1021,12 +1089,18 @@ def test_industry_bootstrap_cached_partial_payload_hydrates_ready_leader_overvie
     )
 
     app = FastAPI()
-    app.include_router(industry_endpoint.router, prefix="/industry")
+    app.include_router(industry_router, prefix="/industry")
     client = TestClient(app)
 
     response = client.get(
         "/industry/bootstrap",
-        params={"days": 5, "ranking_top_n": 20, "leader_top_n": 3, "top_industries": 1, "per_industry": 3},
+        params={
+            "days": 5,
+            "ranking_top_n": 20,
+            "leader_top_n": 3,
+            "top_industries": 1,
+            "per_industry": 3,
+        },
     )
 
     assert response.status_code == 200
@@ -1034,7 +1108,7 @@ def test_industry_bootstrap_cached_partial_payload_hydrates_ready_leader_overvie
     assert payload["errors"] == {}
     assert len(payload["leaders"]["core"]) == 1
     assert len(payload["leaders"]["hot"]) == 1
-    hydrated = industry_endpoint._get_endpoint_cache(bootstrap_cache_key)
+    hydrated = industry_runtime._get_endpoint_cache(bootstrap_cache_key)
     assert hydrated is not None
     assert len(hydrated.leaders.core) == 1
     assert len(hydrated.leaders.hot) == 1
@@ -1042,7 +1116,7 @@ def test_industry_bootstrap_cached_partial_payload_hydrates_ready_leader_overvie
 
 def test_leader_stocks_rejects_invalid_list_type():
     app = FastAPI()
-    app.include_router(industry_endpoint.router, prefix="/industry")
+    app.include_router(industry_router, prefix="/industry")
     client = TestClient(app)
 
     response = client.get("/industry/leaders", params={"list_type": "weird"})
@@ -1052,7 +1126,7 @@ def test_leader_stocks_rejects_invalid_list_type():
 
 def test_leader_detail_rejects_invalid_score_type():
     app = FastAPI()
-    app.include_router(industry_endpoint.router, prefix="/industry")
+    app.include_router(industry_router, prefix="/industry")
     client = TestClient(app)
 
     response = client.get("/industry/leaders/000001/detail", params={"score_type": "weird"})
@@ -1061,13 +1135,13 @@ def test_leader_detail_rejects_invalid_score_type():
 
 
 def test_leader_detail_preserves_real_fundamentals_when_parity_snapshot_is_sparse(monkeypatch):
-    industry_endpoint._endpoint_cache.clear()
-    industry_endpoint._parity_cache.clear()
+    industry_runtime._endpoint_cache.clear()
+    industry_runtime._parity_cache.clear()
 
-    monkeypatch.setattr(industry_endpoint, "get_leader_scorer", lambda: _FakeScorer())
-    monkeypatch.setattr(industry_endpoint, "_resolve_symbol_with_provider", lambda symbol: symbol)
+    monkeypatch.setattr(industry_runtime, "get_leader_scorer", lambda: _FakeScorer())
+    monkeypatch.setattr(industry_runtime, "_resolve_symbol_with_provider", lambda symbol: symbol)
 
-    industry_endpoint._set_parity_cache(
+    industry_runtime._set_parity_cache(
         "000001",
         "hot",
         LeaderStockResponse(
@@ -1085,7 +1159,7 @@ def test_leader_detail_preserves_real_fundamentals_when_parity_snapshot_is_spars
         ),
     )
 
-    detail = industry_endpoint.get_leader_detail("000001", score_type="hot")
+    detail = leaders_endpoint.get_leader_detail("000001", score_type="hot")
 
     assert detail.total_score == 97.2
     assert detail.dimension_scores["score_type"] == "hot"
@@ -1100,13 +1174,15 @@ class _TransientLeaderDetailScorer:
 
 
 def test_leader_detail_uses_parity_name_match_as_degraded_fallback(monkeypatch):
-    industry_endpoint._endpoint_cache.clear()
-    industry_endpoint._parity_cache.clear()
+    industry_runtime._endpoint_cache.clear()
+    industry_runtime._parity_cache.clear()
 
-    monkeypatch.setattr(leaders_endpoint, "get_leader_scorer", lambda: _TransientLeaderDetailScorer())
-    monkeypatch.setattr(leaders_endpoint, "_resolve_symbol_with_provider", lambda symbol: symbol)
+    monkeypatch.setattr(
+        industry_runtime, "get_leader_scorer", lambda: _TransientLeaderDetailScorer()
+    )
+    monkeypatch.setattr(industry_runtime, "_resolve_symbol_with_provider", lambda symbol: symbol)
 
-    industry_endpoint._set_parity_cache(
+    industry_runtime._set_parity_cache(
         "601963",
         "hot",
         LeaderStockResponse(
@@ -1125,7 +1201,7 @@ def test_leader_detail_uses_parity_name_match_as_degraded_fallback(monkeypatch):
         ),
     )
 
-    detail = industry_endpoint.get_leader_detail("重庆银行", score_type="hot")
+    detail = leaders_endpoint.get_leader_detail("重庆银行", score_type="hot")
 
     assert detail.symbol == "601963"
     assert detail.name == "重庆银行"
@@ -1136,8 +1212,8 @@ def test_leader_detail_uses_parity_name_match_as_degraded_fallback(monkeypatch):
 
 
 def test_leader_detail_uses_parity_symbol_before_provider_resolution(monkeypatch):
-    industry_endpoint._endpoint_cache.clear()
-    industry_endpoint._parity_cache.clear()
+    industry_runtime._endpoint_cache.clear()
+    industry_runtime._parity_cache.clear()
 
     class _RecordingScorer:
         def __init__(self):
@@ -1156,14 +1232,18 @@ def test_leader_detail_uses_parity_symbol_before_provider_resolution(monkeypatch
             }
 
     scorer = _RecordingScorer()
-    monkeypatch.setattr(industry_endpoint, "get_leader_scorer", lambda: scorer)
+    monkeypatch.setattr(industry_runtime, "get_leader_scorer", lambda: scorer)
     monkeypatch.setattr(
-        industry_endpoint,
+        industry_runtime,
         "_resolve_symbol_with_provider",
-        lambda symbol: (_ for _ in ()).throw(AssertionError("provider resolution should not run when parity cache already maps the name")),
+        lambda symbol: (_ for _ in ()).throw(
+            AssertionError(
+                "provider resolution should not run when parity cache already maps the name"
+            )
+        ),
     )
 
-    industry_endpoint._set_parity_cache(
+    industry_runtime._set_parity_cache(
         "601963",
         "hot",
         LeaderStockResponse(
@@ -1182,49 +1262,53 @@ def test_leader_detail_uses_parity_symbol_before_provider_resolution(monkeypatch
         ),
     )
 
-    detail = industry_endpoint.get_leader_detail("重庆银行", score_type="hot")
+    detail = leaders_endpoint.get_leader_detail("重庆银行", score_type="hot")
 
     assert detail.symbol == "601963"
     assert scorer.seen_symbols == [("601963", "hot")]
 
 
 def test_leader_detail_returns_502_for_transient_upstream_error_without_parity(monkeypatch):
-    industry_endpoint._endpoint_cache.clear()
-    industry_endpoint._parity_cache.clear()
+    industry_runtime._endpoint_cache.clear()
+    industry_runtime._parity_cache.clear()
 
-    monkeypatch.setattr(leaders_endpoint, "get_leader_scorer", lambda: _TransientLeaderDetailScorer())
-    monkeypatch.setattr(leaders_endpoint, "_resolve_symbol_with_provider", lambda symbol: symbol)
+    monkeypatch.setattr(
+        industry_runtime, "get_leader_scorer", lambda: _TransientLeaderDetailScorer()
+    )
+    monkeypatch.setattr(industry_runtime, "_resolve_symbol_with_provider", lambda symbol: symbol)
 
     with pytest.raises(HTTPException) as excinfo:
-        industry_endpoint.get_leader_detail("重庆银行", score_type="hot")
+        leaders_endpoint.get_leader_detail("重庆银行", score_type="hot")
 
     assert excinfo.value.status_code == 502
 
 
 def test_leader_detail_http_exception_detail_path_remains_unchanged(monkeypatch):
-    industry_endpoint._endpoint_cache.clear()
-    industry_endpoint._parity_cache.clear()
+    industry_runtime._endpoint_cache.clear()
+    industry_runtime._parity_cache.clear()
 
-    monkeypatch.setattr(leaders_endpoint, "get_leader_scorer", lambda: _TransientLeaderDetailScorer())
-    monkeypatch.setattr(leaders_endpoint, "_resolve_symbol_with_provider", lambda symbol: symbol)
+    monkeypatch.setattr(
+        industry_runtime, "get_leader_scorer", lambda: _TransientLeaderDetailScorer()
+    )
+    monkeypatch.setattr(industry_runtime, "_resolve_symbol_with_provider", lambda symbol: symbol)
 
     with pytest.raises(HTTPException) as excinfo:
-        industry_endpoint.get_leader_detail("重庆银行", score_type="hot")
+        leaders_endpoint.get_leader_detail("重庆银行", score_type="hot")
 
     assert excinfo.value.status_code == 502
     assert excinfo.value.detail == "Remote end closed connection without response"
 
 
 def test_leader_detail_true_failure_uses_structured_app_exception(monkeypatch):
-    industry_endpoint._endpoint_cache.clear()
-    industry_endpoint._parity_cache.clear()
+    industry_runtime._endpoint_cache.clear()
+    industry_runtime._parity_cache.clear()
 
     class _FailingLeaderScorer:
         def get_leader_detail(self, symbol, score_type="core"):
             raise RuntimeError("leader scorer unavailable")
 
     monkeypatch.setattr(
-        leaders_endpoint,
+        industry_runtime,
         "get_leader_scorer",
         lambda: _FailingLeaderScorer(),
     )
@@ -1261,8 +1345,8 @@ class _IndustryDetailProvider:
 
 
 def _clear_stock_endpoint_state():
-    industry_endpoint._endpoint_cache.clear()
-    industry_endpoint._stocks_full_build_inflight.clear()
+    industry_runtime._endpoint_cache.clear()
+    industry_runtime._stocks_full_build_inflight.clear()
 
 
 def test_get_industry_stocks_returns_quick_provider_rows_and_schedules_full_build(monkeypatch):
@@ -1291,7 +1375,13 @@ def test_get_industry_stocks_returns_quick_provider_rows_and_schedules_full_buil
             raise AssertionError("full ranking should not run in quick path")
 
         def calculate_industry_stats(self, stocks):
-            return {"count": len(stocks), "avg_market_cap": 0, "median_market_cap": 0, "avg_pe": 0, "median_pe": 0}
+            return {
+                "count": len(stocks),
+                "avg_market_cap": 0,
+                "median_market_cap": 0,
+                "avg_pe": 0,
+                "median_pe": 0,
+            }
 
         def score_stock_from_industry_snapshot(self, stock, industry_stats, score_type="core"):
             score_map = {
@@ -1305,22 +1395,22 @@ def test_get_industry_stocks_returns_quick_provider_rows_and_schedules_full_buil
             }
 
     monkeypatch.setattr(
-        industry_endpoint,
+        industry_runtime,
         "_get_or_create_provider",
         lambda: _IndustryDetailProvider(provider_stocks),
     )
     monkeypatch.setattr(
-        industry_endpoint,
+        industry_runtime,
         "get_leader_scorer",
         lambda: _FailIfRankCalledScorer(),
     )
     monkeypatch.setattr(
-        industry_endpoint,
+        industry_runtime,
         "_schedule_full_stock_cache_build",
         lambda industry_name, top_n: scheduled.append((industry_name, top_n)),
     )
 
-    stocks = industry_endpoint.get_industry_stocks("银行", top_n=20)
+    stocks = rotation_endpoint.get_industry_stocks("银行", top_n=20)
 
     assert [stock.symbol for stock in stocks[:2]] == ["600036", "601288"]
     assert [stock.rank for stock in stocks[:2]] == [1, 2]
@@ -1346,13 +1436,29 @@ def test_get_industry_stocks_quick_path_promotes_detail_ready_rows_into_first_sc
         {"symbol": "000007", "name": "有明细G"},
     ]
     valuations = {
-        "000006": {"symbol": "000006", "market_cap": 320_000_000_000, "pe_ratio": 18.3, "change_pct": 1.2},
-        "000007": {"symbol": "000007", "market_cap": 280_000_000_000, "pe_ratio": 16.9, "change_pct": -0.6},
+        "000006": {
+            "symbol": "000006",
+            "market_cap": 320_000_000_000,
+            "pe_ratio": 18.3,
+            "change_pct": 1.2,
+        },
+        "000007": {
+            "symbol": "000007",
+            "market_cap": 280_000_000_000,
+            "pe_ratio": 16.9,
+            "change_pct": -0.6,
+        },
     }
 
     class _QuickScoreScorer:
         def calculate_industry_stats(self, stocks):
-            return {"count": len(stocks), "avg_market_cap": 0, "median_market_cap": 0, "avg_pe": 0, "median_pe": 0}
+            return {
+                "count": len(stocks),
+                "avg_market_cap": 0,
+                "median_market_cap": 0,
+                "avg_pe": 0,
+                "median_pe": 0,
+            }
 
         def score_stock_from_industry_snapshot(self, stock, industry_stats, score_type="core"):
             score_map = {
@@ -1371,25 +1477,32 @@ def test_get_industry_stocks_quick_path_promotes_detail_ready_rows_into_first_sc
             }
 
     monkeypatch.setattr(
-        industry_endpoint,
+        industry_runtime,
         "_get_or_create_provider",
         lambda: _IndustryDetailProvider(provider_stocks, valuations=valuations),
     )
     monkeypatch.setattr(
-        industry_endpoint,
+        industry_runtime,
         "get_leader_scorer",
         lambda: _QuickScoreScorer(),
     )
     monkeypatch.setattr(
-        industry_endpoint,
+        industry_runtime,
         "_schedule_full_stock_cache_build",
         lambda industry_name, top_n: None,
     )
 
-    stocks = industry_endpoint.get_industry_stocks("银行", top_n=7)
+    stocks = rotation_endpoint.get_industry_stocks("银行", top_n=7)
 
     first_screen = stocks[:5]
-    assert sum(1 for stock in first_screen if stock.market_cap is not None or stock.pe_ratio is not None) >= 2
+    assert (
+        sum(
+            1
+            for stock in first_screen
+            if stock.market_cap is not None or stock.pe_ratio is not None
+        )
+        >= 2
+    )
     assert {stock.symbol for stock in first_screen}.issuperset({"000006", "000007"})
 
 
@@ -1426,7 +1539,13 @@ def test_get_industry_stocks_prefers_cached_provider_snapshot_before_live_fetch(
 
     class _CachedQuickScorer:
         def calculate_industry_stats(self, stocks):
-            return {"count": len(stocks), "avg_market_cap": 0, "median_market_cap": 0, "avg_pe": 0, "median_pe": 0}
+            return {
+                "count": len(stocks),
+                "avg_market_cap": 0,
+                "median_market_cap": 0,
+                "avg_pe": 0,
+                "median_pe": 0,
+            }
 
         def score_stock_from_industry_snapshot(self, stock, industry_stats, score_type="core"):
             score_map = {
@@ -1440,22 +1559,22 @@ def test_get_industry_stocks_prefers_cached_provider_snapshot_before_live_fetch(
             }
 
     monkeypatch.setattr(
-        industry_endpoint,
+        industry_runtime,
         "_get_or_create_provider",
         lambda: _CachedSnapshotProvider([]),
     )
     monkeypatch.setattr(
-        industry_endpoint,
+        industry_runtime,
         "get_leader_scorer",
         lambda: _CachedQuickScorer(),
     )
     monkeypatch.setattr(
-        industry_endpoint,
+        industry_runtime,
         "_schedule_full_stock_cache_build",
         lambda industry_name, top_n: scheduled.append((industry_name, top_n)),
     )
 
-    stocks = industry_endpoint.get_industry_stocks("半导体", top_n=20)
+    stocks = rotation_endpoint.get_industry_stocks("半导体", top_n=20)
 
     assert [stock.symbol for stock in stocks[:2]] == ["688981", "603986"]
     assert [stock.scoreStage for stock in stocks[:2]] == ["quick", "quick"]
@@ -1466,9 +1585,9 @@ def test_get_industry_stocks_prefers_cached_provider_snapshot_before_live_fetch(
 def test_get_industry_stocks_prefers_full_cache_when_available(monkeypatch):
     _clear_stock_endpoint_state()
 
-    full_key = industry_endpoint._get_stock_cache_keys("半导体", 20)[1]
+    full_key = industry_runtime._get_stock_cache_keys("半导体", 20)[1]
     cached_rows = [
-        industry_endpoint.StockResponse(
+        StockResponse(
             symbol="688981",
             name="中芯国际",
             rank=1,
@@ -1480,15 +1599,15 @@ def test_get_industry_stocks_prefers_full_cache_when_available(monkeypatch):
             industry="半导体",
         )
     ]
-    industry_endpoint._set_endpoint_cache(full_key, cached_rows)
+    industry_runtime._set_endpoint_cache(full_key, cached_rows)
 
     monkeypatch.setattr(
-        industry_endpoint,
+        industry_runtime,
         "_get_or_create_provider",
         lambda: pytest.fail("provider should not be called when full cache exists"),
     )
 
-    stocks = industry_endpoint.get_industry_stocks("半导体", top_n=20)
+    stocks = rotation_endpoint.get_industry_stocks("半导体", top_n=20)
 
     assert len(stocks) == 1
     assert stocks[0].symbol == "688981"
@@ -1496,7 +1615,9 @@ def test_get_industry_stocks_prefers_full_cache_when_available(monkeypatch):
     assert stocks[0].scoreStage == "full"
 
 
-def test_build_full_industry_stock_response_merges_provider_details_into_ranked_results(monkeypatch):
+def test_build_full_industry_stock_response_merges_provider_details_into_ranked_results(
+    monkeypatch,
+):
     _clear_stock_endpoint_state()
 
     ranked_stocks = [
@@ -1537,17 +1658,17 @@ def test_build_full_industry_stock_response_merges_provider_details_into_ranked_
     ]
 
     monkeypatch.setattr(
-        industry_endpoint,
+        industry_runtime,
         "get_leader_scorer",
         lambda: _SparseIndustryScorer(ranked_stocks),
     )
     monkeypatch.setattr(
-        industry_endpoint,
+        industry_runtime,
         "_get_or_create_provider",
         lambda: _IndustryDetailProvider(provider_stocks),
     )
 
-    stocks = industry_endpoint._build_full_industry_stock_response("银行", top_n=20)
+    stocks = industry_runtime._build_full_industry_stock_response("银行", top_n=20)
 
     assert [stock.symbol for stock in stocks[:2]] == ["600036", "601288"]
     assert [stock.rank for stock in stocks[:2]] == [1, 2]
@@ -1559,7 +1680,9 @@ def test_build_full_industry_stock_response_merges_provider_details_into_ranked_
     assert stocks[1].market_cap == 1_510_000_000_000
 
 
-def test_build_full_industry_stock_response_keeps_sparse_ranked_fields_nullable_when_provider_is_partial(monkeypatch):
+def test_build_full_industry_stock_response_keeps_sparse_ranked_fields_nullable_when_provider_is_partial(
+    monkeypatch,
+):
     _clear_stock_endpoint_state()
 
     ranked_stocks = [
@@ -1593,17 +1716,17 @@ def test_build_full_industry_stock_response_keeps_sparse_ranked_fields_nullable_
     ]
 
     monkeypatch.setattr(
-        industry_endpoint,
+        industry_runtime,
         "get_leader_scorer",
         lambda: _SparseIndustryScorer(ranked_stocks),
     )
     monkeypatch.setattr(
-        industry_endpoint,
+        industry_runtime,
         "_get_or_create_provider",
         lambda: _IndustryDetailProvider(provider_stocks),
     )
 
-    stocks = industry_endpoint._build_full_industry_stock_response("半导体", top_n=20)
+    stocks = industry_runtime._build_full_industry_stock_response("半导体", top_n=20)
 
     assert stocks[0].market_cap == 420_000_000_000
     assert stocks[0].pe_ratio == 52.7
@@ -1618,7 +1741,7 @@ def test_get_industry_stocks_falls_back_to_full_build_when_provider_is_empty(mon
     _clear_stock_endpoint_state()
 
     full_rows = [
-        industry_endpoint.StockResponse(
+        StockResponse(
             symbol="600196",
             name="复星医药",
             rank=1,
@@ -1631,14 +1754,16 @@ def test_get_industry_stocks_falls_back_to_full_build_when_provider_is_empty(mon
         )
     ]
 
-    monkeypatch.setattr(industry_endpoint, "_get_or_create_provider", lambda: _IndustryDetailProvider([]))
     monkeypatch.setattr(
-        industry_endpoint,
+        industry_runtime, "_get_or_create_provider", lambda: _IndustryDetailProvider([])
+    )
+    monkeypatch.setattr(
+        industry_runtime,
         "_build_full_industry_stock_response",
         lambda industry_name, top_n, provider=None: full_rows,
     )
 
-    stocks = industry_endpoint.get_industry_stocks("医药生物", top_n=20)
+    stocks = rotation_endpoint.get_industry_stocks("医药生物", top_n=20)
 
     assert len(stocks) == 1
     assert stocks[0].symbol == "600196"
@@ -1646,7 +1771,9 @@ def test_get_industry_stocks_falls_back_to_full_build_when_provider_is_empty(mon
     assert stocks[0].scoreStage == "full"
 
 
-def test_build_full_industry_stock_response_backfills_missing_market_cap_with_symbol_valuation(monkeypatch):
+def test_build_full_industry_stock_response_backfills_missing_market_cap_with_symbol_valuation(
+    monkeypatch,
+):
     _clear_stock_endpoint_state()
 
     ranked_stocks = [
@@ -1679,17 +1806,17 @@ def test_build_full_industry_stock_response_backfills_missing_market_cap_with_sy
     }
 
     monkeypatch.setattr(
-        industry_endpoint,
+        industry_runtime,
         "get_leader_scorer",
         lambda: _SparseIndustryScorer(ranked_stocks),
     )
     monkeypatch.setattr(
-        industry_endpoint,
+        industry_runtime,
         "_get_or_create_provider",
         lambda: _IndustryDetailProvider(provider_stocks, valuations=valuations),
     )
 
-    stocks = industry_endpoint._build_full_industry_stock_response("银行", top_n=20)
+    stocks = industry_runtime._build_full_industry_stock_response("银行", top_n=20)
 
     assert len(stocks) == 1
     assert stocks[0].market_cap == 1_002_741_061_096
@@ -1778,14 +1905,14 @@ def test_get_industry_trend_realigns_degraded_summary_with_stock_rows(monkeypatc
                 "update_time": "2026-04-17T22:00:00",
             }
 
-    monkeypatch.setattr(industry_endpoint, "get_industry_analyzer", lambda: _TrendAnalyzer())
+    monkeypatch.setattr(industry_runtime, "get_industry_analyzer", lambda: _TrendAnalyzer())
     monkeypatch.setattr(
-        industry_endpoint,
+        industry_runtime,
         "_load_trend_alignment_stock_rows",
         lambda industry_name, expected_count, provider=None: aligned_rows,
     )
 
-    result = industry_endpoint.get_industry_trend("能源金属", days=30)
+    result = rotation_endpoint.get_industry_trend("能源金属", days=30)
 
     assert result.degraded is False
     assert result.note is None
@@ -1868,14 +1995,14 @@ def test_get_industry_trend_realigns_overbroad_summary_with_stock_rows(monkeypat
                 "update_time": "2026-04-17T22:00:00",
             }
 
-    monkeypatch.setattr(industry_endpoint, "get_industry_analyzer", lambda: _TrendAnalyzer())
+    monkeypatch.setattr(industry_runtime, "get_industry_analyzer", lambda: _TrendAnalyzer())
     monkeypatch.setattr(
-        industry_endpoint,
+        industry_runtime,
         "_load_trend_alignment_stock_rows",
         lambda industry_name, expected_count, provider=None: aligned_rows,
     )
 
-    result = industry_endpoint.get_industry_trend("能源金属", days=30)
+    result = rotation_endpoint.get_industry_trend("能源金属", days=30)
 
     assert result.degraded is False
     assert result.stock_count == len(aligned_rows)
@@ -1888,8 +2015,9 @@ def test_get_industry_trend_realigns_overbroad_summary_with_stock_rows(monkeypat
 def test_get_leader_detail_backfills_name_from_quote_when_valuation_lacks_it():
     """Tushare valuation has no stock name; the Sina quote does — backfill it,
     otherwise the detail title shows the bare code instead of e.g. 贵州茅台."""
-    import pandas as _pd
     from unittest.mock import MagicMock as _MM
+
+    import pandas as _pd
 
     from src.analytics.leader_stock_scorer import LeaderStockScorer
 
@@ -1898,10 +2026,15 @@ def test_get_leader_detail_backfills_name_from_quote_when_valuation_lacks_it():
     provider.get_latest_quote.return_value = {"name": "贵州茅台", "current_price": 1680.0}
 
     scorer = LeaderStockScorer(provider)
-    scorer.score_stock = _MM(return_value={
-        "symbol": "600519", "name": "", "total_score": 50,
-        "dimension_scores": {}, "raw_data": {},
-    })
+    scorer.score_stock = _MM(
+        return_value={
+            "symbol": "600519",
+            "name": "",
+            "total_score": 50,
+            "dimension_scores": {},
+            "raw_data": {},
+        }
+    )
 
     detail = scorer.get_leader_detail("600519")
 
