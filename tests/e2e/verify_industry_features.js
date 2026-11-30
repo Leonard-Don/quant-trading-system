@@ -205,6 +205,22 @@ const installIndustryHeatmapFixture = async (page) => {
   };
 
   await page.route('**/industry/bootstrap**', (route) => fulfillJson(route, bootstrapPayload));
+  await page.route(/.*\/industry\/industries\/[^/]+\/trend(?:\?.*)?$/, (route) => {
+    const url = new URL(route.request().url());
+    const industryName = decodeURIComponent(url.pathname.split('/').at(-2));
+    const industry = INDUSTRY_HEATMAP_FIXTURE.industries.find(({ name }) => name === industryName);
+    return fulfillJson(route, {
+      industry_name: industryName,
+      period_days: Number(url.searchParams.get('days') || 30),
+      period_change_pct: industry?.value ?? 0,
+      stock_count: industry?.stockCount ?? 0,
+      expected_stock_count: industry?.stockCount ?? 0,
+      top_gainers: [],
+      top_losers: [],
+      trend_series: [],
+      update_time: INDUSTRY_FIXTURE_NOW,
+    });
+  });
   await page.route('**/industry/industries/heatmap**', (route) => fulfillJson(route, INDUSTRY_HEATMAP_FIXTURE));
   await page.route('**/industry/industries/heatmap/history**', (route) => fulfillJson(route, { items: [
     { days: 1, captured_at: INDUSTRY_FIXTURE_NOW, ...INDUSTRY_HEATMAP_FIXTURE },
