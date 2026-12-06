@@ -149,6 +149,7 @@ const BacktestHistory = ({ highlightRecordId = '' }) => {
     );
     const [history, setHistory] = useState([]);
     const [historyStats, setHistoryStats] = useState(null);
+    const [refreshVersion, setRefreshVersion] = useState(0);
     const [loading, setLoading] = useState(false);
     const [detailLoading, setDetailLoading] = useState(false);
     const [downloadingId, setDownloadingId] = useState(null);
@@ -193,42 +194,7 @@ const BacktestHistory = ({ highlightRecordId = '' }) => {
         navigateToAppUrl(nextUrl);
     }, [locationState.hash, locationState.pathname, locationState.search]);
 
-    const fetchHistory = useCallback(async () => {
-        setLoading(true);
-        try {
-            const queryFilters = {
-                symbol: filters.symbol || undefined,
-                strategy: filters.strategy || undefined,
-                recordType: filters.recordType || undefined,
-            };
-            const offset = (currentPage - 1) * pageSize;
-            const [historyResponse, statsResponse] = await Promise.all([
-                getBacktestHistory(pageSize, queryFilters, offset, { summaryOnly: true }),
-                getBacktestHistoryStats(queryFilters).catch(() => null),
-            ]);
-
-            if (historyResponse && historyResponse.success) {
-                setHistory(historyResponse.data);
-                setLastUpdatedAt(new Date());
-                setPagination((current) => ({
-                    ...current,
-                    total: historyResponse.total ?? current.total,
-                }));
-            }
-            if (statsResponse && statsResponse.success) {
-                setHistoryStats(statsResponse.data);
-                setPagination((current) => ({
-                    ...current,
-                    total: statsResponse.data?.total_records ?? current.total,
-                }));
-            }
-        } catch (error) {
-            console.error('Failed to fetch history:', error);
-            message.error('无法获取回测历史');
-        } finally {
-            setLoading(false);
-        }
-    }, [currentPage, filters.recordType, filters.strategy, filters.symbol, message, pageSize]);
+    const refreshHistory = () => setRefreshVersion((current) => current + 1);
 
     const clearHighlightQuery = useCallback(() => {
         const params = new URLSearchParams(locationState.search);
@@ -270,8 +236,44 @@ const BacktestHistory = ({ highlightRecordId = '' }) => {
     }, [message]);
 
     useEffect(() => {
+        const controller = new AbortController();
+        const { signal } = controller;
+        const fetchHistory = async () => {
+            setLoading(true);
+            try {
+                const queryFilters = {
+                    symbol: filters.symbol || undefined,
+                    strategy: filters.strategy || undefined,
+                    recordType: filters.recordType || undefined,
+                };
+                const offset = (currentPage - 1) * pageSize;
+                const [historyResponse, statsResponse] = await Promise.all([
+                    getBacktestHistory(pageSize, queryFilters, offset, { summaryOnly: true, signal }),
+                    getBacktestHistoryStats(queryFilters, { signal }).catch(() => null),
+                ]);
+                if (signal.aborted) return;
+
+                if (historyResponse?.success) {
+                    setHistory(historyResponse.data);
+                    setLastUpdatedAt(new Date());
+                }
+                const stats = statsResponse?.success ? statsResponse.data : null;
+                setHistoryStats(stats);
+                setPagination((current) => ({
+                    ...current,
+                    total: stats?.total_records ?? historyResponse?.total ?? current.total,
+                }));
+            } catch (error) {
+                if (signal.aborted) return;
+                console.error('Failed to fetch history:', error);
+                message.error('无法获取回测历史');
+            } finally {
+                if (!signal.aborted) setLoading(false);
+            }
+        };
         fetchHistory();
-    }, [fetchHistory]);
+        return () => controller.abort();
+    }, [currentPage, filters.recordType, filters.strategy, filters.symbol, message, pageSize, refreshVersion]);
 
     useEffect(() => {
         setFilters((current) => (
@@ -361,7 +363,7 @@ const BacktestHistory = ({ highlightRecordId = '' }) => {
                         ...current,
                         total: Math.max(current.total - 1, 0),
                     }));
-                    fetchHistory();
+                    refreshHistory();
                 }
             }
         } catch (error) {
@@ -828,7 +830,7 @@ const BacktestHistory = ({ highlightRecordId = '' }) => {
                     </div>
                     <Button
                         icon={<ReloadOutlined />}
-                        onClick={fetchHistory}
+                        onClick={refreshHistory}
                         loading={loading || detailLoading}
                         size="small"
                     >

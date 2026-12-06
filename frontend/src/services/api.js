@@ -320,11 +320,11 @@ export const getBacktestHistory = async (limit = 20, filters = {}, offset = 0, o
   if (filters.recordType) {
     params.set('record_type', filters.recordType);
   }
-  const response = await api.get(`/backtest/history?${params.toString()}`);
+  const response = await api.get(`/backtest/history?${params.toString()}`, { signal: options.signal });
   return response.data;
 };
 
-export const getBacktestHistoryStats = async (filters = {}) => {
+export const getBacktestHistoryStats = async (filters = {}, { signal } = {}) => {
   const params = new URLSearchParams();
   if (filters.symbol) {
     params.set('symbol', filters.symbol);
@@ -336,7 +336,7 @@ export const getBacktestHistoryStats = async (filters = {}) => {
     params.set('record_type', filters.recordType);
   }
   const query = params.toString();
-  const response = await api.get(`/backtest/history/stats${query ? `?${query}` : ''}`);
+  const response = await api.get(`/backtest/history/stats${query ? `?${query}` : ''}`, { signal });
   return response.data;
 };
 
