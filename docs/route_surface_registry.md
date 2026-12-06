@@ -11,6 +11,7 @@ This document mirrors `backend/app/api/v1/route_surface_registry.py` and explain
 
 ## API-only / ops surfaces
 
+- `GET /backtest/history/export` downloads a portable JSON snapshot. SQLite is the active history store. On first use it imports the legacy `history.json` if SQLite has no records.
 - `POST /analysis/comprehensive`: aggregate API for notebooks/scripts; UI should prefer narrower analysis panel endpoints.
 - `POST /backtest/report/base64`: report export automation surface; UI should prefer rendered dashboard/export utilities.
 - `POST /backtest/compare/significance`, `POST /backtest/impact-analysis`, `POST /backtest/monte-carlo`, and `POST /backtest/multi-period` support advanced backtest studies through direct and `/async` API calls.

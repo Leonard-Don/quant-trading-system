@@ -454,7 +454,9 @@ class AKShareProvider(BaseDataProvider):
             df["date"] = pd.to_datetime(df["date"])
             df.set_index("date", inplace=True)
 
-            return self._standardize_dataframe(df)
+            data = self._standardize_dataframe(df)
+            data.attrs["price_adjustment"] = "forward_adjusted"
+            return data
 
         except Exception as e:
             logger.error(f"Error fetching A-share data for {symbol}: {e}")

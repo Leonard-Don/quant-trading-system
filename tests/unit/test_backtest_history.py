@@ -69,14 +69,64 @@ def test_history_repairs_corrupted_trailing_zero_snapshot(tmp_path):
             "win_rate": 0,
             "profit_factor": 0,
             "portfolio": [
-                {"date": "2026-03-10", "price": 100.0, "signal": 1, "position": 10.0, "cash": 0.0, "holdings": 1000.0, "total": 1000.0, "returns": 0.0},
-                {"date": "2026-03-11", "price": 110.0, "signal": 0, "position": 10.0, "cash": 0.0, "holdings": 1100.0, "total": 1100.0, "returns": 0.1},
-                {"date": "2026-03-12", "price": 130.0, "signal": 0, "position": 10.0, "cash": 0.0, "holdings": 1300.0, "total": 1300.0, "returns": 0.1818181818},
-                {"date": "2026-03-13", "price": 0.0, "signal": -1, "position": 0.0, "cash": 0.0, "holdings": 0.0, "total": 0.0, "returns": 0.0},
+                {
+                    "date": "2026-03-10",
+                    "price": 100.0,
+                    "signal": 1,
+                    "position": 10.0,
+                    "cash": 0.0,
+                    "holdings": 1000.0,
+                    "total": 1000.0,
+                    "returns": 0.0,
+                },
+                {
+                    "date": "2026-03-11",
+                    "price": 110.0,
+                    "signal": 0,
+                    "position": 10.0,
+                    "cash": 0.0,
+                    "holdings": 1100.0,
+                    "total": 1100.0,
+                    "returns": 0.1,
+                },
+                {
+                    "date": "2026-03-12",
+                    "price": 130.0,
+                    "signal": 0,
+                    "position": 10.0,
+                    "cash": 0.0,
+                    "holdings": 1300.0,
+                    "total": 1300.0,
+                    "returns": 0.1818181818,
+                },
+                {
+                    "date": "2026-03-13",
+                    "price": 0.0,
+                    "signal": -1,
+                    "position": 0.0,
+                    "cash": 0.0,
+                    "holdings": 0.0,
+                    "total": 0.0,
+                    "returns": 0.0,
+                },
             ],
             "trades": [
-                {"date": "2026-03-10", "type": "BUY", "price": 100.0, "shares": 10, "cost": 1000.0, "pnl": 0.0},
-                {"date": "2026-03-13", "type": "SELL", "price": 0.0, "shares": 10, "revenue": 0.0, "pnl": 0.0},
+                {
+                    "date": "2026-03-10",
+                    "type": "BUY",
+                    "price": 100.0,
+                    "shares": 10,
+                    "cost": 1000.0,
+                    "pnl": 0.0,
+                },
+                {
+                    "date": "2026-03-13",
+                    "type": "SELL",
+                    "price": 0.0,
+                    "shares": 10,
+                    "revenue": 0.0,
+                    "pnl": 0.0,
+                },
             ],
         },
     }
@@ -98,8 +148,9 @@ def test_history_repairs_corrupted_trailing_zero_snapshot(tmp_path):
     assert len(saved["result"]["portfolio"]) == 3
     assert len(saved["result"]["trades"]) == 1
 
-    persisted = json.loads(history_file.read_text(encoding="utf-8"))
+    persisted = json.loads(history.export_json())
     assert persisted[0]["result"]["final_value"] == 1300.0
+    assert json.loads(history_file.read_text(encoding="utf-8")) == [corrupted_record]
 
 
 def test_history_statistics_include_latest_record_metadata(tmp_path):
@@ -280,7 +331,12 @@ def test_history_persists_advanced_experiment_records_without_backtest_normaliza
                     "average_sharpe": 1.3,
                 },
                 "results": [
-                    {"task_id": "task_1", "strategy": "moving_average", "success": True, "metrics": {"total_return": 0.12}},
+                    {
+                        "task_id": "task_1",
+                        "strategy": "moving_average",
+                        "success": True,
+                        "metrics": {"total_return": 0.12},
+                    },
                 ],
             },
         }
@@ -414,7 +470,12 @@ def test_history_migrates_existing_json_records_into_sqlite(tmp_path):
                     "start_date": "2025-01-01",
                     "end_date": "2025-06-30",
                     "parameters": {},
-                    "metrics": {"total_return": 0.12, "num_trades": 1, "total_trades": 1, "final_value": 11200},
+                    "metrics": {
+                        "total_return": 0.12,
+                        "num_trades": 1,
+                        "total_trades": 1,
+                        "final_value": 11200,
+                    },
                     "result": {
                         "symbol": "AAPL",
                         "strategy": "buy_and_hold",
@@ -441,3 +502,18 @@ def test_history_migrates_existing_json_records_into_sqlite(tmp_path):
 
     assert count == 1
     assert record_id == "bt_existing"
+    assert history.delete("bt_existing")
+    assert BacktestHistory(storage_path=tmp_path).get_by_id("bt_existing") is None
+
+
+def test_history_instances_share_incremental_updates(tmp_path):
+    first = BacktestHistory(storage_path=tmp_path, max_records=2)
+    second = BacktestHistory(storage_path=tmp_path, max_records=2)
+    earlier = first.save({"symbol": "AAPL"})
+    later = second.save({"symbol": "MSFT"})
+    assert [record["id"] for record in first.get_history()] == [later, earlier]
+    latest = first.save({"symbol": "TSLA"})
+    assert [record["id"] for record in second.get_history()] == [latest, later]
+    assert second.delete(later)
+    assert first.get_by_id(later) is None
+    assert not (tmp_path / "history.json").exists()

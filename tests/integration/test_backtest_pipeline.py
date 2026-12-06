@@ -88,6 +88,52 @@ def test_data_manager_emits_normalized_ohlcv(patched_data_manager):
     assert df.index.is_monotonic_increasing
 
 
+def test_replay_checks_market_data_and_reuses_execution_settings(monkeypatch, tmp_path):
+    from fastapi import HTTPException
+
+    from backend.app.api.v1.endpoints import backtest
+    from backend.app.schemas.backtest import BacktestRequest
+    from src.backtest.history import BacktestHistory
+
+    frame = _synthetic_ohlcv()
+    frame.attrs["source"] = "offline_fixture"
+    history = BacktestHistory(tmp_path)
+    monkeypatch.setattr(backtest, "backtest_history", history)
+    monkeypatch.setattr(backtest.data_manager, "get_historical_data", lambda **_: frame.copy())
+
+    original = backtest.run_backtest(
+        BacktestRequest(
+            symbol="TEST",
+            strategy="buy_and_hold",
+            commission=0.004,
+            execution_lag=2,
+            initial_capital=25_000,
+            max_holding_days=20,
+        )
+    )
+    assert original.success, original.error
+    record_id = original.data["history_record_id"]
+    saved = BacktestHistory(tmp_path).get_by_id(record_id)["result"]["replay_inputs"]
+    assert saved["request"]["start_date"]
+    assert saved["request"]["end_date"]
+    assert saved["data"]["source"] == "offline_fixture"
+
+    replay = backtest.replay_backtest_record(record_id).data
+    assert replay["data_changed"] is False
+    assert replay["result"]["total_return"] == pytest.approx(replay["original_total_return"])
+    assert replay["result"]["execution_lag"] == 2
+    assert replay["result"]["commission"] == 0.004
+
+    frame.iloc[-1, frame.columns.get_loc("volume")] += 500
+    assert backtest.replay_backtest_record(record_id).data["data_changed"] is True
+    assert len(history.get_history()) == 1
+
+    legacy_id = history.save({"symbol": "TEST"})
+    with pytest.raises(HTTPException) as error:
+        backtest.replay_backtest_record(legacy_id)
+    assert error.value.status_code == 409
+
+
 def test_pipeline_runs_end_to_end(patched_data_manager):
     dm, raw_df = patched_data_manager
 

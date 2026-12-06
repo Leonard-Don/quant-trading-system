@@ -14,6 +14,7 @@ import {
     getBacktestHistory,
     getBacktestHistoryStats,
     getBacktestRecord,
+    replayBacktestRecord,
     deleteBacktestRecord,
     downloadBacktestReport,
 } from '../services/api';
@@ -155,6 +156,8 @@ const BacktestHistory = ({ highlightRecordId = '' }) => {
     const [downloadingId, setDownloadingId] = useState(null);
     const [detailVisible, setDetailVisible] = useState(false);
     const [selectedRecord, setSelectedRecord] = useState(null);
+    const [replay, setReplay] = useState(null);
+    const [replayingId, setReplayingId] = useState(null);
     const [comparisonRecords, setComparisonRecords] = useState([]);
     const [comparisonOpen, setComparisonOpen] = useState(false);
     const [lastUpdatedAt, setLastUpdatedAt] = useState(null);
@@ -408,6 +411,23 @@ const BacktestHistory = ({ highlightRecordId = '' }) => {
         }
         setSelectedRecord(detailedRecord);
         setDetailVisible(true);
+    };
+
+    const handleReplay = async (recordId) => {
+        setReplayingId(recordId);
+        setReplay(null);
+        try {
+            const response = await replayBacktestRecord(recordId);
+            if (response?.success && response.data) {
+                setReplay({ id: recordId, data: response.data });
+            } else {
+                message.error(response?.error || '复跑失败');
+            }
+        } catch (error) {
+            message.error(error.userMessage || error.message || '复跑失败');
+        } finally {
+            setReplayingId(null);
+        }
     };
 
     const handleDownloadReport = async (record) => {
@@ -990,6 +1010,17 @@ const BacktestHistory = ({ highlightRecordId = '' }) => {
                     <Button key="close" onClick={() => setDetailVisible(false)}>
                         关闭
                     </Button>,
+                    selectedRecord?.result?.replay_inputs && (
+                        <Button
+                            key="replay"
+                            icon={<ReloadOutlined />}
+                            loading={replayingId === selectedRecord.id}
+                            disabled={replayingId !== null && replayingId !== selectedRecord.id}
+                            onClick={() => handleReplay(selectedRecord.id)}
+                        >
+                            复跑回测
+                        </Button>
+                    ),
                     selectedRecord && (
                         <Button
                             key="download"
@@ -1051,6 +1082,23 @@ const BacktestHistory = ({ highlightRecordId = '' }) => {
                                 )}
                             </Descriptions>
                         </div>
+
+                        {replay?.id === selectedRecord.id && (
+                            <Panel title="复跑对比">
+                                <Descriptions column={1} size="small">
+                                    <Descriptions.Item label="原收益 → 复跑收益">
+                                        {formatPercentage(replay.data.original_total_return)} → {formatPercentage(replay.data.result?.total_return)}
+                                    </Descriptions.Item>
+                                    <Descriptions.Item label="行情">
+                                        {replay.data.data_changed ? '输入已变化' : '输入指纹及来源一致'}
+                                        {' · '}{replay.data.original_data.source} → {replay.data.current_data.source}
+                                    </Descriptions.Item>
+                                    <Descriptions.Item label="代码版本">
+                                        {replay.data.original_code_version} → {replay.data.current_code_version}
+                                    </Descriptions.Item>
+                                </Descriptions>
+                            </Panel>
+                        )}
 
                         {selectedRecordType === 'backtest' ? (
                             <>

@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import logging
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Optional
 
 import numpy as np
@@ -236,6 +238,24 @@ def _fetch_backtest_data(symbol: str, start_date: Optional[str], end_date: Optio
     return data
 
 
+def describe_backtest_data(data: pd.DataFrame) -> dict[str, Any]:
+    """Identify the frame sent to the execution engine, including its index."""
+    hashes = pd.util.hash_pandas_object(data, index=True).to_numpy(dtype="<u8")
+    schema = json.dumps(
+        [str(data.index.dtype), [(str(col), str(dtype)) for col, dtype in data.dtypes.items()]]
+    ).encode()
+    digest = hashlib.sha256(schema + hashes.tobytes()).hexdigest()
+    health = data.attrs.get("source_health") or {}
+    return {
+        "fingerprint": digest,
+        "source": health.get("selected_source") or data.attrs.get("source") or "unknown",
+        "adjustment": data.attrs.get("price_adjustment", "unknown"),
+        "rows": len(data),
+        "first_bar": str(data.index.min()),
+        "last_bar": str(data.index.max()),
+    }
+
+
 def _create_strategy_instance(strategy_name: str, cleaned_params: dict[str, Any]):
     strategy_class = STRATEGIES[strategy_name]
 
@@ -330,6 +350,7 @@ def run_backtest_pipeline(
     enforce_t_plus_1: Optional[bool] = None,
     price_limit_pct: Optional[float] = None,
     data=None,
+    record_inputs: bool = False,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Run the normalized backtest execution pipeline used by all endpoints.
 
@@ -351,8 +372,14 @@ def run_backtest_pipeline(
 
     _resolve_date_range(start_date, end_date)
 
+    fetch_start, fetch_end = start_date, end_date
+    if record_inputs:
+        now = datetime.now()
+        fetch_start = start_date or (now - timedelta(days=365)).isoformat()
+        fetch_end = end_date or now.isoformat()
     if data is None:
-        data = _fetch_backtest_data(symbol, start_date, end_date)
+        data = _fetch_backtest_data(symbol, fetch_start, fetch_end)
+    data_info = describe_backtest_data(data) if record_inputs else None
 
     is_valid, error_msg, cleaned_params = StrategyValidator.validate_strategy_params(
         strategy_name, parameters or {}
@@ -441,6 +468,20 @@ def run_backtest_pipeline(
             data=data,
             strategy=strategy,
         )
+    if data_info is not None:
+        request = {key: results[key] for key in BacktestRequest.model_fields if key in results}
+        request.update(initial_capital=initial_capital, start_date=fetch_start, end_date=fetch_end)
+        results["replay_inputs"] = {
+            "request": request,
+            "frictions": {
+                "apply_ashare_frictions": False,
+                "stamp_duty_rate": effective_stamp_duty,
+                "transfer_fee_rate": effective_transfer_fee,
+                "enforce_t_plus_1": effective_t_plus_1,
+                "price_limit_pct": effective_price_limit,
+            },
+            "data": data_info,
+        }
     results = normalize_backtest_results(results)
     results = ensure_json_serializable(results)
     return results, cleaned_params

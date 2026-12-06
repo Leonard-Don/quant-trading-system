@@ -583,6 +583,30 @@
       }
     },
     {
+      "name": "导出回测历史",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json",
+            "type": "text"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/backtest/history/export",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "backtest",
+            "history",
+            "export"
+          ]
+        }
+      }
+    },
+    {
       "name": "获取特定回测记录",
       "request": {
         "method": "GET",
@@ -626,6 +650,31 @@
             "backtest",
             "history",
             "{record_id}"
+          ]
+        }
+      }
+    },
+    {
+      "name": "复跑历史回测",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json",
+            "type": "text"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/backtest/history/{record_id}/replay",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "backtest",
+            "history",
+            "{record_id}",
+            "replay"
           ]
         }
       }
