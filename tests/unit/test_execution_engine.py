@@ -1,7 +1,52 @@
 import pandas as pd
 import pytest
 
+from src.backtest.backtester import ExecutionConfig, SingleAssetExecutionEngine
 from src.backtest.execution_engine import PortfolioExecutionConfig, PortfolioExecutionEngine
+from src.backtest.position_sizer import FixedFractionSizer
+
+
+@pytest.mark.parametrize("portfolio", [False, True], ids=["single-asset", "portfolio"])
+def test_market_impact_on_first_fill_is_invariant_to_future_bars(portfolio):
+    dates = pd.bdate_range("2025-01-01", periods=7)
+    bars = pd.DataFrame(
+        {
+            "close": [100.0, 100.0, 100.0, 76.0, 121.0, 55.0, 140.0],
+            "volume": [float("nan")] * 3 + [50_000.0] * 4,
+        },
+        index=dates,
+    )
+    impact = {"market_impact_model": "almgren_chriss", "market_impact_bps": 100}
+    account = {"initial_capital": 10_000, "commission": 0.0, "slippage": 0.0}
+    fill_index = 1 if portfolio else 2
+
+    def first_fill(frame):
+        if portfolio:
+            engine = PortfolioExecutionEngine(**account, config=PortfolioExecutionConfig(**impact))
+            prices = frame[["close"]].rename(columns={"close": "AAA"})
+            weights = pd.DataFrame({"AAA": 0.5}, index=frame.index)
+            weights.iloc[: fill_index - 1] = 0
+            execution = engine.execute(price_data=prices, target_weights=weights)
+        else:
+            engine = SingleAssetExecutionEngine(**account, config=ExecutionConfig(**impact))
+            signals = pd.Series(0, index=frame.index)
+            signals.iloc[fill_index - 1] = 1
+            execution = engine.execute(
+                data=frame,
+                signals=signals,
+                sizer=FixedFractionSizer(0.5),
+                risk_mgr=None,
+                stop_loss_pct=None,
+                take_profit_pct=None,
+                max_holding_days=None,
+            )
+        return execution["trades"][0]
+
+    early = first_fill(bars.iloc[: fill_index + 1])
+    extended = first_fill(bars)
+    assert extended["date"] == early["date"] == dates[fill_index]
+    assert extended["market_impact_rate"] == pytest.approx(early["market_impact_rate"])
+    assert extended["impact_volatility_estimate"] == early["impact_volatility_estimate"] == 0.02
 
 
 def make_price_frame():
@@ -29,7 +74,9 @@ def test_portfolio_execution_engine_skips_trades_below_min_trade_value():
 
     result = engine.execute(
         price_data=make_price_frame().iloc[:1],
-        target_weights=pd.DataFrame({"AAA": [0.5], "BBB": [0.0]}, index=make_price_frame().index[:1]),
+        target_weights=pd.DataFrame(
+            {"AAA": [0.5], "BBB": [0.0]}, index=make_price_frame().index[:1]
+        ),
     )
 
     assert result["trades"] == []
