@@ -55,6 +55,17 @@ const COMPACT_STAT_VALUE_STYLE = {
 const COMPACT_STAT_TITLE_STYLE = {
     fontSize: 12,
 };
+const TREND_RETRY_DELAYS = [2000, 4000, 8000];
+
+const waitForTrendRetry = (delay, signal) => new Promise((resolve) => {
+    const finish = () => {
+        clearTimeout(timer);
+        signal.removeEventListener('abort', finish);
+        resolve();
+    };
+    const timer = setTimeout(finish, delay);
+    signal.addEventListener('abort', finish, { once: true });
+});
 
 const calculateWeightedIndustryPe = (stocks = []) => {
     const validPairs = (stocks || [])
@@ -208,7 +219,7 @@ const IndustryTrendPanel = ({
     useEffect(() => {
         setTrendData(null);
         setError(null);
-    }, [industryName]);
+    }, [industryName, days]);
 
     const loadTrend = useCallback(async () => {
         if (!industryName) return;
@@ -218,30 +229,34 @@ const IndustryTrendPanel = ({
         const currentAbort = new AbortController();
         trendAbortRef.current = currentAbort;
 
-        let isCanceled = false;
+        const { signal } = currentAbort;
         try {
             setLoading(true);
             setError(null);
-            const result = await getIndustryTrend(industryName, days, {
-                signal: currentAbort.signal,
-            });
-            if (trendAbortRef.current !== currentAbort) return;
-            setTrendData(result);
-        } catch (err) {
-            if (err.name === 'CanceledError' || err.name === 'AbortError') {
-                isCanceled = true;
-                return;
+            for (let attempt = 0; !signal.aborted; attempt += 1) {
+                const delay = TREND_RETRY_DELAYS[attempt];
+                try {
+                    const result = await getIndustryTrend(industryName, days, { signal });
+                    if (signal.aborted) return;
+                    setTrendData(result);
+                    if (!result?.cache_stale || delay === undefined) return;
+                } catch (err) {
+                    if (signal.aborted) return;
+                    if (err.errorCode !== 'INDUSTRY_TREND_PENDING' || delay === undefined) throw err;
+                }
+                await waitForTrendRetry(delay, signal);
             }
-            if (trendAbortRef.current !== currentAbort) return;
+        } catch (err) {
+            if (signal.aborted || err.name === 'CanceledError' || err.name === 'AbortError') return;
             if (err.errorCode === 'INDUSTRY_TREND_PENDING') {
-                setError(err.userMessage);
+                setError(err.userMessage || '行业趋势仍在生成，请稍后刷新。');
                 return;
             }
             console.error('Failed to load industry trend:', err);
             setError(err.userMessage || '加载行业趋势失败');
             message.error('加载行业趋势失败');
         } finally {
-            if (!isCanceled && trendAbortRef.current === currentAbort) {
+            if (!signal.aborted) {
                 setLoading(false);
             }
         }
@@ -916,7 +931,7 @@ const IndustryTrendPanel = ({
                     showIcon
                     style={{ marginBottom: 16 }}
                     title="当前显示上次缓存的行业趋势"
-                    description="正在尝试更新数据。可稍后点击刷新。"
+                    description={loading ? '正在后台更新数据。' : '数据尚未更新，可稍后点击刷新。'}
                 />
             )}
             {trendData.degraded && (

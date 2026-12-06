@@ -669,7 +669,7 @@ const IndustryDashboard = () => {
                 modalRender={(node) => <div className="industry-detail-modal-shell" data-testid="industry-detail-modal">{node}</div>}
                 styles={{ body: { padding: '0 20px 20px', maxHeight: 'calc(100vh - 160px)', overflowY: 'auto', overscrollBehavior: 'contain' } }}
             >
-                <IndustryTrendPanel
+                {detailVisible && <IndustryTrendPanel
                     industryName={data.selectedIndustry}
                     days={30}
                     industrySnapshot={data.selectedIndustrySnapshot}
@@ -679,7 +679,7 @@ const IndustryDashboard = () => {
                     stocksScoreStage={data.stocksScoreStage}
                     stocksDisplayReady={data.stocksDisplayReady}
                     stockColumns={stockColumns}
-                />
+                />}
             </Modal>
 
             <StockDetailModal
