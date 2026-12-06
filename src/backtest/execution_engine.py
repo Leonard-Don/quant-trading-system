@@ -11,6 +11,7 @@ import pandas as pd
 from .impact_model import (
     estimate_market_impact_rate,
     normalize_market_impact_model,
+    prior_bar_volatility,
 )
 
 
@@ -59,7 +60,9 @@ class PortfolioExecutionEngine:
         self.commission = float(commission)
         self.slippage = float(slippage)
         self.config = config or PortfolioExecutionConfig()
-        self.config.market_impact_model = normalize_market_impact_model(self.config.market_impact_model)
+        self.config.market_impact_model = normalize_market_impact_model(
+            self.config.market_impact_model
+        )
 
     def execute(self, *, price_data: pd.DataFrame, target_weights: pd.DataFrame) -> dict[str, Any]:
         prices = price_data.astype(float).copy()
@@ -99,7 +102,9 @@ class PortfolioExecutionEngine:
             delta_shares = desired_shares - positions
             if self.config.max_turnover_per_rebalance is not None and current_equity > 0:
                 turnover_value = float(np.nansum((delta_shares.abs() * current_prices).fillna(0.0)))
-                max_turnover_value = float(max(self.config.max_turnover_per_rebalance, 0.0) * current_equity)
+                max_turnover_value = float(
+                    max(self.config.max_turnover_per_rebalance, 0.0) * current_equity
+                )
                 if turnover_value > max_turnover_value > 0:
                     delta_shares = delta_shares * (max_turnover_value / turnover_value)
 
@@ -111,7 +116,9 @@ class PortfolioExecutionEngine:
                 band = self._price_limit_band(asset, prev_closes.loc[timestamp].get(asset))
                 if band is not None and float(price) <= band[0]:
                     continue  # limit-down: sells don't fill (跌停无法卖出)
-                shares_to_sell = min(abs(delta), abs(positions[asset]) if positions[asset] > 0 else abs(delta))
+                shares_to_sell = min(
+                    abs(delta), abs(positions[asset]) if positions[asset] > 0 else abs(delta)
+                )
                 shares_to_sell = self._normalize_shares(shares_to_sell)
                 if shares_to_sell <= 0 or (shares_to_sell * price) < self.config.min_trade_value:
                     continue
@@ -123,7 +130,9 @@ class PortfolioExecutionEngine:
                     asset=asset,
                     market_context=market_context,
                 )
-                proceeds = shares_to_sell * price * (1 - float(execution_cost["total_slippage_rate"]))
+                proceeds = (
+                    shares_to_sell * price * (1 - float(execution_cost["total_slippage_rate"]))
+                )
                 commission_cost = self._commission_cost(proceeds)
                 stamp_duty_cost, transfer_fee_cost = self._ashare_costs(
                     asset, shares_to_sell * price, "SELL"
@@ -144,8 +153,12 @@ class PortfolioExecutionEngine:
                         "transfer_fee_cost": float(transfer_fee_cost),
                         "market_impact_rate": execution_cost["impact_rate"],
                         "execution_slippage_rate": execution_cost["total_slippage_rate"],
-                        "estimated_market_impact_cost": execution_cost["estimated_market_impact_cost"],
-                        "estimated_total_slippage_cost": execution_cost["estimated_total_slippage_cost"],
+                        "estimated_market_impact_cost": execution_cost[
+                            "estimated_market_impact_cost"
+                        ],
+                        "estimated_total_slippage_cost": execution_cost[
+                            "estimated_total_slippage_cost"
+                        ],
                         "impact_model": execution_cost["model"],
                         "participation_rate": execution_cost["participation_rate"],
                         "impact_liquidity_proxy": execution_cost["liquidity_proxy"],
@@ -175,7 +188,9 @@ class PortfolioExecutionEngine:
                     asset=asset,
                     market_context=market_context,
                 )
-                gross_cost = shares_to_buy * price * (1 + float(execution_cost["total_slippage_rate"]))
+                gross_cost = (
+                    shares_to_buy * price * (1 + float(execution_cost["total_slippage_rate"]))
+                )
                 commission_cost = self._commission_cost(gross_cost)
                 _, transfer_fee_cost = self._ashare_costs(asset, shares_to_buy * price, "BUY")
                 total_cost = gross_cost + commission_cost + transfer_fee_cost
@@ -194,7 +209,9 @@ class PortfolioExecutionEngine:
                         asset=asset,
                         market_context=market_context,
                     )
-                    gross_cost = shares_to_buy * price * (1 + float(execution_cost["total_slippage_rate"]))
+                    gross_cost = (
+                        shares_to_buy * price * (1 + float(execution_cost["total_slippage_rate"]))
+                    )
                     commission_cost = self._commission_cost(gross_cost)
                     _, transfer_fee_cost = self._ashare_costs(asset, shares_to_buy * price, "BUY")
                     total_cost = gross_cost + commission_cost + transfer_fee_cost
@@ -216,8 +233,12 @@ class PortfolioExecutionEngine:
                         "transfer_fee_cost": float(transfer_fee_cost),
                         "market_impact_rate": execution_cost["impact_rate"],
                         "execution_slippage_rate": execution_cost["total_slippage_rate"],
-                        "estimated_market_impact_cost": execution_cost["estimated_market_impact_cost"],
-                        "estimated_total_slippage_cost": execution_cost["estimated_total_slippage_cost"],
+                        "estimated_market_impact_cost": execution_cost[
+                            "estimated_market_impact_cost"
+                        ],
+                        "estimated_total_slippage_cost": execution_cost[
+                            "estimated_total_slippage_cost"
+                        ],
                         "impact_model": execution_cost["model"],
                         "participation_rate": execution_cost["participation_rate"],
                         "impact_liquidity_proxy": execution_cost["liquidity_proxy"],
@@ -226,12 +247,8 @@ class PortfolioExecutionEngine:
                 )
 
             portfolio_value = self._portfolio_value(cash, positions, current_prices)
-            gross_exposure = float(
-                np.nansum(np.abs((positions * current_prices).fillna(0.0)))
-            )
-            net_exposure = float(
-                np.nansum((positions * current_prices).fillna(0.0))
-            )
+            gross_exposure = float(np.nansum(np.abs((positions * current_prices).fillna(0.0))))
+            net_exposure = float(np.nansum((positions * current_prices).fillna(0.0)))
 
             history.append(
                 {
@@ -253,7 +270,9 @@ class PortfolioExecutionEngine:
         if not history_df.empty:
             history_df["returns"] = history_df["total"].pct_change().fillna(0.0)
 
-        positions_df = pd.DataFrame(position_history).set_index("date") if position_history else pd.DataFrame()
+        positions_df = (
+            pd.DataFrame(position_history).set_index("date") if position_history else pd.DataFrame()
+        )
         return {
             "portfolio_history": history_df,
             "positions": positions_df,
@@ -282,7 +301,11 @@ class PortfolioExecutionEngine:
         prices: pd.Series,
     ) -> pd.Series:
         desired_values = target_weights * equity
-        desired_shares = desired_values.divide(prices.replace(0, np.nan)).replace([np.inf, -np.inf], 0.0).fillna(0.0)
+        desired_shares = (
+            desired_values.divide(prices.replace(0, np.nan))
+            .replace([np.inf, -np.inf], 0.0)
+            .fillna(0.0)
+        )
         return desired_shares.apply(self._normalize_shares)
 
     def _normalize_shares(self, shares: float) -> float:
@@ -293,10 +316,7 @@ class PortfolioExecutionEngine:
         return float(np.trunc(shares))
 
     def _build_market_context(self, prices: pd.DataFrame) -> dict[str, pd.DataFrame]:
-        returns = prices.pct_change().replace([np.inf, -np.inf], np.nan)
-        fallback_volatility = returns.std().replace([np.inf, -np.inf], np.nan).fillna(0.02).clip(lower=0.005)
-        rolling_volatility = returns.rolling(20, min_periods=2).std()
-        rolling_volatility = rolling_volatility.ffill().fillna(fallback_volatility)
+        rolling_volatility = prior_bar_volatility(prices)
         reference_notional = max(float(self.config.impact_reference_notional or 100000.0), 1.0)
         avg_daily_notional = pd.DataFrame(
             reference_notional,
@@ -380,7 +400,9 @@ class PortfolioExecutionEngine:
     def _commission_cost(self, notional: float) -> float:
         if not np.isfinite(notional) or notional <= 0:
             return 0.0
-        commission_cost = (float(notional) * self.commission) + float(self.config.fixed_commission or 0.0)
+        commission_cost = (float(notional) * self.commission) + float(
+            self.config.fixed_commission or 0.0
+        )
         return float(max(commission_cost, float(self.config.min_commission or 0.0)))
 
     @staticmethod

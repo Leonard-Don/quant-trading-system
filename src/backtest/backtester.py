@@ -13,6 +13,7 @@ from .base_backtester import BaseBacktester
 from .impact_model import (
     estimate_market_impact_rate,
     normalize_market_impact_model,
+    prior_bar_volatility,
     summarize_execution_costs,
 )
 from .metrics import (
@@ -102,7 +103,9 @@ class SingleAssetExecutionEngine:
         self.commission = float(commission)
         self.slippage = float(slippage)
         self.config = config
-        self.config.market_impact_model = normalize_market_impact_model(self.config.market_impact_model)
+        self.config.market_impact_model = normalize_market_impact_model(
+            self.config.market_impact_model
+        )
 
     def execute(
         self,
@@ -171,28 +174,21 @@ class SingleAssetExecutionEngine:
 
     def _prepare_execution_context(self, data: pd.DataFrame) -> dict[str, np.ndarray]:
         prices = pd.to_numeric(data["close"], errors="coerce").replace([np.inf, -np.inf], np.nan)
-        returns = prices.pct_change().replace([np.inf, -np.inf], np.nan)
-        fallback_volatility = float(returns.std()) if returns.dropna().size else 0.02
-        fallback_volatility = max(fallback_volatility, 0.005)
-        rolling_volatility = (
-            returns.rolling(20, min_periods=2).std().fillna(fallback_volatility).to_numpy(dtype=float)
-        )
+        rolling_volatility = prior_bar_volatility(prices).to_numpy(dtype=float)
 
+        reference_notional = max(float(self.config.impact_reference_notional or 100000.0), 1.0)
         if "volume" in data.columns:
             volumes = pd.to_numeric(data["volume"], errors="coerce").clip(lower=0)
             dollar_volume = (prices * volumes).replace([np.inf, -np.inf], np.nan)
-            fallback_notional = (
-                float(dollar_volume.dropna().median())
-                if dollar_volume.dropna().size
-                else float(self.config.impact_reference_notional or 100000.0)
-            )
-            fallback_notional = max(fallback_notional, float(self.config.impact_reference_notional or 100000.0), 1.0)
             avg_daily_notional = (
-                dollar_volume.rolling(20, min_periods=1).mean().fillna(fallback_notional).to_numpy(dtype=float)
+                dollar_volume.rolling(20, min_periods=1)
+                .mean()
+                .shift(1)
+                .fillna(reference_notional)
+                .to_numpy(dtype=float)
             )
         else:
-            fallback_notional = max(float(self.config.impact_reference_notional or 100000.0), 1.0)
-            avg_daily_notional = np.full(len(data), fallback_notional, dtype=float)
+            avg_daily_notional = np.full(len(data), reference_notional, dtype=float)
 
         return {
             "avg_daily_notional": avg_daily_notional,
@@ -245,9 +241,7 @@ class SingleAssetExecutionEngine:
         """
         base_notional = abs(float(notional or 0.0))
         stamp_duty = (
-            base_notional * float(self.config.stamp_duty_rate or 0.0)
-            if side == "SELL"
-            else 0.0
+            base_notional * float(self.config.stamp_duty_rate or 0.0) if side == "SELL" else 0.0
         )
         transfer_fee = base_notional * float(self.config.transfer_fee_rate or 0.0)
         return {"stamp_duty_cost": stamp_duty, "transfer_fee_cost": transfer_fee}
@@ -350,9 +344,7 @@ class SingleAssetExecutionEngine:
             # T+1: snapshot the shares held at bar-open; same-bar buys are locked.
             position_at_bar_open = current_position
             current_equity = current_cash + current_position * price
-            daily_ret = (
-                (current_equity - prev_total) / prev_total if prev_total > 0 else 0.0
-            )
+            daily_ret = (current_equity - prev_total) / prev_total if prev_total > 0 else 0.0
             peak_equity = max(peak_equity, current_equity)
 
             if risk_mgr is not None:
@@ -377,13 +369,14 @@ class SingleAssetExecutionEngine:
             else:
                 if current_position > 0 and avg_cost_basis > 0:
                     unrealized_return = (price - avg_cost_basis) / avg_cost_basis
-                    if (stop_loss_pct is not None and unrealized_return <= -stop_loss_pct) or (
-                        current_entry_date is not None
-                        and max_holding_days is not None
-                        and (data.index[i] - current_entry_date).days >= max_holding_days
-                    ) or (
-                        take_profit_pct is not None
-                        and unrealized_return >= take_profit_pct
+                    if (
+                        (stop_loss_pct is not None and unrealized_return <= -stop_loss_pct)
+                        or (
+                            current_entry_date is not None
+                            and max_holding_days is not None
+                            and (data.index[i] - current_entry_date).days >= max_holding_days
+                        )
+                        or (take_profit_pct is not None and unrealized_return >= take_profit_pct)
                     ):
                         signal = -1
 
@@ -396,9 +389,7 @@ class SingleAssetExecutionEngine:
                     signal_strength=1.0,
                     commission=self.commission,
                     slippage=self.slippage,
-                    risk_scale_factor=(
-                        risk_mgr.get_position_scale() if risk_mgr else 1.0
-                    ),
+                    risk_scale_factor=(risk_mgr.get_position_scale() if risk_mgr else 1.0),
                     allow_fractional=self.config.allow_fractional_shares,
                 )
                 sizing_result = sizer.calculate(sizing_ctx)
@@ -432,8 +423,12 @@ class SingleAssetExecutionEngine:
                                 "transfer_fee_cost": ashare["transfer_fee_cost"],
                                 "market_impact_rate": execution_cost["impact_rate"],
                                 "execution_slippage_rate": execution_cost["total_slippage_rate"],
-                                "estimated_market_impact_cost": execution_cost["estimated_market_impact_cost"],
-                                "estimated_total_slippage_cost": execution_cost["estimated_total_slippage_cost"],
+                                "estimated_market_impact_cost": execution_cost[
+                                    "estimated_market_impact_cost"
+                                ],
+                                "estimated_total_slippage_cost": execution_cost[
+                                    "estimated_total_slippage_cost"
+                                ],
                                 "impact_model": execution_cost["model"],
                                 "participation_rate": execution_cost["participation_rate"],
                                 "impact_liquidity_proxy": execution_cost["liquidity_proxy"],
@@ -457,7 +452,9 @@ class SingleAssetExecutionEngine:
                         market_context=market_context,
                     )
                     ashare = self._ashare_costs(notional=sellable * price, side="SELL")
-                    gross_revenue = sellable * price * (1 - float(execution_cost["total_slippage_rate"]))
+                    gross_revenue = (
+                        sellable * price * (1 - float(execution_cost["total_slippage_rate"]))
+                    )
                     commission_cost = self._commission_cost(gross_revenue)
                     total_revenue = (
                         gross_revenue
@@ -481,8 +478,12 @@ class SingleAssetExecutionEngine:
                             "transfer_fee_cost": ashare["transfer_fee_cost"],
                             "market_impact_rate": execution_cost["impact_rate"],
                             "execution_slippage_rate": execution_cost["total_slippage_rate"],
-                            "estimated_market_impact_cost": execution_cost["estimated_market_impact_cost"],
-                            "estimated_total_slippage_cost": execution_cost["estimated_total_slippage_cost"],
+                            "estimated_market_impact_cost": execution_cost[
+                                "estimated_market_impact_cost"
+                            ],
+                            "estimated_total_slippage_cost": execution_cost[
+                                "estimated_total_slippage_cost"
+                            ],
                             "impact_model": execution_cost["model"],
                             "participation_rate": execution_cost["participation_rate"],
                             "impact_liquidity_proxy": execution_cost["liquidity_proxy"],
@@ -546,9 +547,7 @@ class SingleAssetExecutionEngine:
             # T+1: snapshot the shares held at bar-open; same-bar buys are locked.
             position_at_bar_open = current_position
             current_equity = current_cash + current_position * price
-            daily_ret = (
-                (current_equity - prev_total) / prev_total if prev_total > 0 else 0.0
-            )
+            daily_ret = (current_equity - prev_total) / prev_total if prev_total > 0 else 0.0
             peak_equity = max(peak_equity, current_equity)
 
             target_exposure = float(np.clip(raw_signal, 0.0, 1.0))
@@ -608,7 +607,9 @@ class SingleAssetExecutionEngine:
                     market_context=market_context,
                 )
                 ashare = self._ashare_costs(notional=shares_to_buy * price, side="BUY")
-                gross_cost = shares_to_buy * price * (1 + float(execution_cost["total_slippage_rate"]))
+                gross_cost = (
+                    shares_to_buy * price * (1 + float(execution_cost["total_slippage_rate"]))
+                )
                 commission_cost = self._commission_cost(gross_cost)
                 total_cost = gross_cost + commission_cost + ashare["transfer_fee_cost"]
                 if total_cost <= current_cash and shares_to_buy > 0:
@@ -635,8 +636,12 @@ class SingleAssetExecutionEngine:
                             "transfer_fee_cost": ashare["transfer_fee_cost"],
                             "market_impact_rate": execution_cost["impact_rate"],
                             "execution_slippage_rate": execution_cost["total_slippage_rate"],
-                            "estimated_market_impact_cost": execution_cost["estimated_market_impact_cost"],
-                            "estimated_total_slippage_cost": execution_cost["estimated_total_slippage_cost"],
+                            "estimated_market_impact_cost": execution_cost[
+                                "estimated_market_impact_cost"
+                            ],
+                            "estimated_total_slippage_cost": execution_cost[
+                                "estimated_total_slippage_cost"
+                            ],
                             "impact_model": execution_cost["model"],
                             "participation_rate": execution_cost["participation_rate"],
                             "impact_liquidity_proxy": execution_cost["liquidity_proxy"],
@@ -644,9 +649,7 @@ class SingleAssetExecutionEngine:
                         }
                     )
             elif (
-                position_delta < 0
-                and current_position > 0
-                and not self._is_limit_down(price, band)
+                position_delta < 0 and current_position > 0 and not self._is_limit_down(price, band)
             ):
                 shares_to_sell = min(abs(position_delta), current_position)
                 # T+1: only shares held at bar-open are sellable (same-bar buys
@@ -662,7 +665,9 @@ class SingleAssetExecutionEngine:
                         market_context=market_context,
                     )
                     ashare = self._ashare_costs(notional=shares_to_sell * price, side="SELL")
-                    gross_revenue = shares_to_sell * price * (1 - float(execution_cost["total_slippage_rate"]))
+                    gross_revenue = (
+                        shares_to_sell * price * (1 - float(execution_cost["total_slippage_rate"]))
+                    )
                     commission_cost = self._commission_cost(gross_revenue)
                     total_revenue = (
                         gross_revenue
@@ -686,8 +691,12 @@ class SingleAssetExecutionEngine:
                             "transfer_fee_cost": ashare["transfer_fee_cost"],
                             "market_impact_rate": execution_cost["impact_rate"],
                             "execution_slippage_rate": execution_cost["total_slippage_rate"],
-                            "estimated_market_impact_cost": execution_cost["estimated_market_impact_cost"],
-                            "estimated_total_slippage_cost": execution_cost["estimated_total_slippage_cost"],
+                            "estimated_market_impact_cost": execution_cost[
+                                "estimated_market_impact_cost"
+                            ],
+                            "estimated_total_slippage_cost": execution_cost[
+                                "estimated_total_slippage_cost"
+                            ],
                             "impact_model": execution_cost["model"],
                             "participation_rate": execution_cost["participation_rate"],
                             "impact_liquidity_proxy": execution_cost["liquidity_proxy"],
@@ -809,9 +818,7 @@ class Backtester(BaseBacktester):
             price_limit_pct=price_limit_pct,
         )
 
-    def run(
-        self, strategy: Any, data: pd.DataFrame, position_size: float = 1.0
-    ) -> dict[str, Any]:
+    def run(self, strategy: Any, data: pd.DataFrame, position_size: float = 1.0) -> dict[str, Any]:
         """
         Run backtest
 
@@ -864,7 +871,9 @@ class Backtester(BaseBacktester):
         results["execution_costs"] = summarize_execution_costs(trades)
         results["execution_diagnostics"] = {
             "configured_signal_mode": self.execution_config.signal_mode,
-            "resolved_signal_mode": execution.get("resolved_signal_mode", self.execution_config.signal_mode),
+            "resolved_signal_mode": execution.get(
+                "resolved_signal_mode", self.execution_config.signal_mode
+            ),
             "allow_fractional_shares": self.execution_config.allow_fractional_shares,
             "risk_manager": type(risk_mgr).__name__ if risk_mgr is not None else None,
             "position_sizer": type(sizer).__name__ if sizer is not None else None,
@@ -920,7 +929,9 @@ class Backtester(BaseBacktester):
             logger.error("Backtest data is missing required 'close' column")
             # Preserve canonical OHLCV schema (and any input columns) so callers
             # can introspect column expectations instead of seeing a headerless frame.
-            schema = list(dict.fromkeys([*cleaned.columns.tolist(), *self._CANONICAL_OHLCV_COLUMNS]))
+            schema = list(
+                dict.fromkeys([*cleaned.columns.tolist(), *self._CANONICAL_OHLCV_COLUMNS])
+            )
             return pd.DataFrame(columns=schema, index=cleaned.index[:0])
 
         numeric_cols = [col for col in self._CANONICAL_OHLCV_COLUMNS if col in cleaned.columns]
@@ -937,13 +948,9 @@ class Backtester(BaseBacktester):
 
         return cleaned
 
-    def _calculate_metrics(
-        self, portfolio: pd.DataFrame, trades: list
-    ) -> dict[str, Any]:
+    def _calculate_metrics(self, portfolio: pd.DataFrame, trades: list) -> dict[str, Any]:
         """Calculate performance metrics"""
-        total_return = (
-            portfolio["total"].iloc[-1] - self.initial_capital
-        ) / self.initial_capital
+        total_return = (portfolio["total"].iloc[-1] - self.initial_capital) / self.initial_capital
 
         # Infer the true bar periodicity from the portfolio's DatetimeIndex so
         # weekly/monthly/intraday backtests are annualized correctly instead of
@@ -980,9 +987,7 @@ class Backtester(BaseBacktester):
 
         # Calculate win rate based on completed trades only
         total_completed_trades = len(completed_trade_pnls)
-        win_rate = (
-            len(winning_trades) / total_completed_trades if total_completed_trades > 0 else 0
-        )
+        win_rate = len(winning_trades) / total_completed_trades if total_completed_trades > 0 else 0
 
         # Calculate profit factor (gross profit / gross loss).
         # When there are no losing trades the ratio is undefined; return
@@ -991,18 +996,12 @@ class Backtester(BaseBacktester):
         gross_profit = sum(winning_trades) if winning_trades else 0
         gross_loss = abs(sum(losing_trades)) if losing_trades else 0
         profit_factor = (
-            gross_profit / gross_loss
-            if gross_loss > 0
-            else (None if gross_profit > 0 else 0)
+            gross_profit / gross_loss if gross_loss > 0 else (None if gross_profit > 0 else 0)
         )
 
         # Calculate best and worst trades
-        best_trade = (
-            max(completed_trade_pnls) if completed_trade_pnls else 0
-        )
-        worst_trade = (
-            min(completed_trade_pnls) if completed_trade_pnls else 0
-        )
+        best_trade = max(completed_trade_pnls) if completed_trade_pnls else 0
+        worst_trade = min(completed_trade_pnls) if completed_trade_pnls else 0
 
         # Calculate net profit
         net_profit = portfolio["total"].iloc[-1] - self.initial_capital
@@ -1028,16 +1027,12 @@ class Backtester(BaseBacktester):
 
         # Calculate average trade
         avg_trade = (
-            sum(completed_trade_pnls) / len(completed_trade_pnls)
-            if completed_trade_pnls
-            else 0
+            sum(completed_trade_pnls) / len(completed_trade_pnls) if completed_trade_pnls else 0
         )
         expectancy = calculate_expectancy(completed_trade_pnls)
 
         # Calculate Sortino ratio (downside deviation)
-        sortino_ratio = calculate_sortino_ratio(
-            returns, periods_per_year=periods_per_year
-        )
+        sortino_ratio = calculate_sortino_ratio(returns, periods_per_year=periods_per_year)
 
         # Calculate Calmar ratio (annual return / max drawdown)
         calmar_ratio = calculate_calmar_ratio(annualized_return, max_drawdown)
@@ -1055,9 +1050,7 @@ class Backtester(BaseBacktester):
         omega_ratio = calculate_omega_ratio(returns)
 
         # Calculate max drawdown duration
-        max_dd_duration, max_underwater = calculate_max_drawdown_duration(
-            portfolio_values
-        )
+        max_dd_duration, max_underwater = calculate_max_drawdown_duration(portfolio_values)
         recovery_factor = calculate_recovery_factor(net_profit, max_drawdown)
         execution_costs = summarize_execution_costs(trades)
 
@@ -1115,8 +1108,7 @@ class Backtester(BaseBacktester):
 
             if trade_type == "BUY":
                 entry_value = float(
-                    trade.get("cost")
-                    or (float(trade.get("price", 0) or 0) * shares)
+                    trade.get("cost") or (float(trade.get("price", 0) or 0) * shares)
                 )
                 open_lots.append(
                     {
@@ -1131,8 +1123,7 @@ class Backtester(BaseBacktester):
                 continue
 
             revenue_value = float(
-                trade.get("revenue")
-                or (float(trade.get("price", 0) or 0) * shares)
+                trade.get("revenue") or (float(trade.get("price", 0) or 0) * shares)
             )
             exit_price_per_share = revenue_value / shares if shares else 0.0
             remaining = shares
@@ -1144,9 +1135,7 @@ class Backtester(BaseBacktester):
                 exit_value = matched * exit_price_per_share
                 pnl = exit_value - entry_value
                 completed_trade_pnls.append(float(pnl))
-                completed_trade_returns.append(
-                    float(pnl / entry_value) if entry_value else 0.0
-                )
+                completed_trade_returns.append(float(pnl / entry_value) if entry_value else 0.0)
 
                 lot["shares"] -= matched
                 remaining -= matched
@@ -1157,8 +1146,7 @@ class Backtester(BaseBacktester):
         if has_open_position and not portfolio.empty:
             current_price = float(portfolio["price"].iloc[-1])
             unrealized_pnl = sum(
-                lot["shares"] * (current_price - lot["cost_per_share"])
-                for lot in open_lots
+                lot["shares"] * (current_price - lot["cost_per_share"]) for lot in open_lots
             )
             logger.info(
                 "检测到未平仓头寸: 当前价格=%.2f, 未实现盈亏=%.2f",
@@ -1181,9 +1169,7 @@ class Backtester(BaseBacktester):
 
         # Plot portfolio value
         axes[0].plot(portfolio.index, portfolio["total"], label="Portfolio Value")
-        axes[0].axhline(
-            y=self.initial_capital, color="r", linestyle="--", label="Initial Capital"
-        )
+        axes[0].axhline(y=self.initial_capital, color="r", linestyle="--", label="Initial Capital")
         axes[0].set_ylabel("Portfolio Value ($)")
         axes[0].set_title("Portfolio Performance")
         axes[0].legend()
@@ -1222,9 +1208,7 @@ class Backtester(BaseBacktester):
         axes[1].grid(True)
 
         # Plot returns
-        axes[2].plot(
-            portfolio.index, portfolio["returns"].cumsum(), label="Cumulative Returns"
-        )
+        axes[2].plot(portfolio.index, portfolio["returns"].cumsum(), label="Cumulative Returns")
         axes[2].set_ylabel("Cumulative Returns")
         axes[2].set_xlabel("Date")
         axes[2].set_title("Cumulative Returns")

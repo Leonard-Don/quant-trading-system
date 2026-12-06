@@ -6,6 +6,9 @@ import math
 from collections.abc import Iterable
 from typing import Any
 
+import numpy as np
+import pandas as pd
+
 SUPPORTED_MARKET_IMPACT_MODELS = {
     "constant",
     "linear",
@@ -17,6 +20,12 @@ SUPPORTED_MARKET_IMPACT_MODELS = {
 def normalize_market_impact_model(model: str | None) -> str:
     normalized = str(model or "constant").strip().lower()
     return normalized if normalized in SUPPORTED_MARKET_IMPACT_MODELS else "constant"
+
+
+def prior_bar_volatility(prices: pd.Series | pd.DataFrame) -> pd.Series | pd.DataFrame:
+    """Estimate volatility using only bars available before each fill."""
+    returns = prices.pct_change(fill_method=None).replace([np.inf, -np.inf], np.nan)
+    return returns.rolling(20, min_periods=2).std().shift(1).ffill().fillna(0.02)
 
 
 def estimate_market_impact_rate(
@@ -50,7 +59,9 @@ def estimate_market_impact_rate(
     elif normalized_model == "almgren_chriss":
         temporary_rate = base_rate * max(coefficient, 0.25) * math.sqrt(participation_rate)
         volatility_adjustment = min(max(sigma / 0.02, 0.5), 3.0)
-        impact_rate = (temporary_rate * volatility_adjustment) + (permanent_rate * participation_rate)
+        impact_rate = (temporary_rate * volatility_adjustment) + (
+            permanent_rate * participation_rate
+        )
     else:
         impact_rate = base_rate
 
@@ -64,7 +75,9 @@ def estimate_market_impact_rate(
     }
 
 
-def summarize_execution_costs(trades: Iterable[dict[str, Any]]) -> dict[str, float | int | str | None]:
+def summarize_execution_costs(
+    trades: Iterable[dict[str, Any]],
+) -> dict[str, float | int | str | None]:
     trade_rows = list(trades or [])
     total_market_impact_cost = 0.0
     total_slippage_cost = 0.0
