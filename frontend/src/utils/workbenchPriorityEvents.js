@@ -190,47 +190,6 @@ export const buildCrossMarketRefreshPriorityEvent = (template = {}, backtestResu
   return null;
 };
 
-export const buildTradeThesisRefreshPriorityEvent = (
-  draft = {},
-  template = {},
-  backtestResult = null,
-  researchInputs = {}
-) => {
-  const structuralDecay = draft?.structuralDecay || {};
-  const peopleLayer = draft?.peopleLayer || {};
-  const symbol = String(draft?.symbol || '').trim().toUpperCase() || '该组合';
-  const structuralScore = normalizeScore(structuralDecay?.score);
-
-  if (structuralScore >= 0.6 || String(structuralDecay?.label || '').includes('衰败')) {
-    return buildEvent({
-      reasonKey: 'structural_decay',
-      severity: structuralScore >= 0.75 ? 'high' : 'medium',
-      lead: structuralDecay?.summary || `${symbol} 的结构性衰败逻辑正在驱动该交易 Thesis`,
-      detail: [
-        structuralScore ? `衰败分 ${structuralScore.toFixed(2)}` : '',
-        structuralDecay?.label || '',
-      ].filter(Boolean).join('；'),
-      recommendation: draft?.thesis?.summary || draft?.note || '',
-      summary: structuralDecay?.summary || draft?.thesis?.summary || '',
-    });
-  }
-
-  if (String(peopleLayer?.risk_level || '').toLowerCase() === 'high') {
-    return buildEvent({
-      reasonKey: 'people_layer',
-      severity: 'medium',
-      lead: draft?.thesis?.summary || `${symbol} 的人的维度风险正在支撑当前 Thesis`,
-      detail: [
-        peopleLayer?.risk_level ? `风险等级 ${peopleLayer.risk_level}` : '',
-        draft?.note || '',
-      ].filter(Boolean).join('；'),
-      summary: draft?.thesis?.summary || '',
-    });
-  }
-
-  return buildCrossMarketRefreshPriorityEvent(template, backtestResult, researchInputs);
-};
-
 export const buildMacroMispricingRefreshPriorityEvent = (item = {}) => {
   const symbol = String(item?.symbol || '').trim().toUpperCase() || '该标的';
   const structuralDecay = item?.structuralDecay || {};

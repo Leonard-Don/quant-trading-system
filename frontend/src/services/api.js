@@ -421,46 +421,6 @@ export const runMarketRegimeBacktest = async (payload) => {
   return response.data;
 };
 
-export const runBacktestMonteCarlo = async (payload) => {
-  const response = await api.post('/backtest/monte-carlo', payload, withTimeoutProfile('analysis'));
-  return response.data;
-};
-
-export const queueBacktestMonteCarlo = async (payload) => {
-  const response = await api.post('/backtest/monte-carlo/async', payload, withTimeoutProfile('standard'));
-  return response.data;
-};
-
-export const runMarketImpactAnalysis = async (payload) => {
-  const response = await api.post('/backtest/impact-analysis', payload, withTimeoutProfile('analysis'));
-  return response.data;
-};
-
-export const queueMarketImpactAnalysis = async (payload) => {
-  const response = await api.post('/backtest/impact-analysis/async', payload, withTimeoutProfile('standard'));
-  return response.data;
-};
-
-export const compareStrategySignificance = async (payload) => {
-  const response = await api.post('/backtest/compare/significance', payload, withTimeoutProfile('analysis'));
-  return response.data;
-};
-
-export const queueStrategySignificance = async (payload) => {
-  const response = await api.post('/backtest/compare/significance/async', payload, withTimeoutProfile('standard'));
-  return response.data;
-};
-
-export const runMultiPeriodBacktest = async (payload) => {
-  const response = await api.post('/backtest/multi-period', payload, withTimeoutProfile('analysis'));
-  return response.data;
-};
-
-export const queueMultiPeriodBacktest = async (payload) => {
-  const response = await api.post('/backtest/multi-period/async', payload, withTimeoutProfile('standard'));
-  return response.data;
-};
-
 export const runPortfolioStrategyBacktest = async (payload) => {
   const response = await api.post('/backtest/portfolio-strategy', payload);
   return response.data;
@@ -519,11 +479,6 @@ export const getCorrelationAnalysis = async (symbols, periodDays = 90) => {
 export const optimizePortfolio = async (symbols, period = '1y', objective = 'max_sharpe') => {
   // Wrap symbols in correct JSON structure: { symbols: ["A", "B"] }
   const response = await api.post('/optimization/optimize', { symbols, period, objective });
-  return response.data;
-};
-
-export const getInfrastructureStatus = async () => {
-  const response = await api.get('/infrastructure/status', withTimeoutProfile('standard'));
   return response.data;
 };
 
