@@ -30,6 +30,22 @@ ROUTE_SURFACE_REGISTRY: Final[dict[str, RouteSurfaceRow]] = {
         "entry_strategy": "Keep for automation/download clients that need an embeddable base64 report; UI flows should prefer rendered dashboard/export utilities.",
         "removal_condition": "Remove after report export automation migrates to file/download endpoints or frontend export utilities.",
     },
+    **{
+        f"POST /backtest/{path}{suffix}": {
+            "status": "api_only",
+            "owner": "advanced backtest API",
+            "entry_strategy": "Keep the direct and queued endpoints for API clients running advanced backtest studies.",
+            "removal_condition": "Remove only after verifying that API clients no longer use the endpoint.",
+        }
+        for path in ("compare/significance", "impact-analysis", "monte-carlo", "multi-period")
+        for suffix in ("", "/async")
+    },
+    "GET /infrastructure/status": {
+        "status": "api_only",
+        "owner": "infrastructure operations",
+        "entry_strategy": "Keep the status endpoint for operations clients.",
+        "removal_condition": "Remove after verifying that operations clients and probes no longer use the endpoint.",
+    },
     "GET /market-data/sources/health": {
         "status": "api_only",
         "owner": "market-data operations",
