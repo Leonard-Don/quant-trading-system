@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom';
 
 import ResultsDisplay from '../components/ResultsDisplay';
@@ -334,6 +334,38 @@ describe('BacktestHistory', () => {
     });
   });
 
+  test('keeps the current list and statistics when an earlier filter responds late', async () => {
+    window.history.replaceState(null, '', '/?tab=history&history_symbol=TSLA');
+    let resolveOldHistory;
+    let resolveOldStats;
+    getBacktestHistory.mockImplementationOnce(() => new Promise((resolve) => {
+      resolveOldHistory = resolve;
+    })).mockResolvedValue({
+      success: true, total: 1, data: [{ id: 'new', symbol: 'AAPL', metrics: {} }],
+    });
+    getBacktestHistoryStats.mockImplementationOnce(() => new Promise((resolve) => {
+      resolveOldStats = resolve;
+    })).mockResolvedValue({ success: true, data: { total_records: 1, avg_return: 0.12 } });
+
+    render(<BacktestHistory />);
+    const previousListRequest = getBacktestHistory.mock.calls[0][3].signal;
+    const previousStatsRequest = getBacktestHistoryStats.mock.calls[0][1].signal;
+    fireEvent.click(screen.getByRole('button', { name: /清空筛选/ }));
+    expect(await screen.findByText('AAPL')).toBeInTheDocument();
+    expect(previousListRequest.aborted).toBe(true);
+    expect(previousStatsRequest.aborted).toBe(true);
+
+    await act(async () => {
+      resolveOldHistory({ success: true, total: 2, data: [{ id: 'old', symbol: 'TSLA', metrics: {} }] });
+      resolveOldStats({ success: true, data: { total_records: 2, avg_return: 0.99 } });
+    });
+
+    expect(screen.getByText('AAPL')).toBeInTheDocument();
+    expect(screen.queryByText('TSLA')).not.toBeInTheDocument();
+    expect(screen.getByText('12.00%')).toBeInTheDocument();
+    expect(screen.queryByText('99.00%')).not.toBeInTheDocument();
+  });
+
   test('compares two saved summaries with their dates and actual stored values', async () => {
     const records = [
       { id: 'one', symbol: 'AAPL', start_date: '2024-01-01', end_date: '2024-02-01', metrics: { total_return: 0.15 } },
@@ -573,12 +605,13 @@ describe('BacktestHistory', () => {
         recordType: 'walk_forward',
       }, 0, {
         summaryOnly: true,
+        signal: expect.any(AbortSignal),
       });
       expect(getBacktestHistoryStats).toHaveBeenCalledWith({
         symbol: 'MSFT',
         strategy: 'macd',
         recordType: 'walk_forward',
-      });
+      }, { signal: expect.any(AbortSignal) });
     });
 
     const resetButton = screen.getByLabelText('clear').closest('button');
@@ -591,6 +624,7 @@ describe('BacktestHistory', () => {
         recordType: undefined,
       }, 0, {
         summaryOnly: true,
+        signal: expect.any(AbortSignal),
       });
     });
   });
