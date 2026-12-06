@@ -371,6 +371,7 @@ class TushareProvider(BaseDataProvider):
             end_date=end_date,
         )
         frame = self._normalize_daily_frame(raw, ts_code=ts_code, asset_type=asset_type)
+        frame.attrs["price_adjustment"] = "unadjusted"
         self._cache.set(cache_key, frame, self._ttl_for(_DEFAULT_TTL_HISTORICAL))
         return frame.copy()
 

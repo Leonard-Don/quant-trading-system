@@ -18,6 +18,12 @@ class RouteSurfaceRow(TypedDict):
 
 
 ROUTE_SURFACE_REGISTRY: Final[dict[str, RouteSurfaceRow]] = {
+    "GET /backtest/history/export": {
+        "status": "api_only",
+        "owner": "backtest history",
+        "entry_strategy": "Export a portable JSON snapshot for users and automation.",
+        "removal_condition": "Remove after a replacement export format and migration path are available.",
+    },
     "POST /analysis/comprehensive": {
         "status": "api_only",
         "owner": "analysis API compatibility",

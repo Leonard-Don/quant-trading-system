@@ -345,6 +345,11 @@ export const getBacktestRecord = async (recordId) => {
   return response.data;
 };
 
+export const replayBacktestRecord = async (recordId) => {
+  const response = await api.post(`/backtest/history/${recordId}/replay`);
+  return response.data;
+};
+
 export const deleteBacktestRecord = async (recordId) => {
   const response = await api.delete(`/backtest/history/${recordId}`);
   return response.data;

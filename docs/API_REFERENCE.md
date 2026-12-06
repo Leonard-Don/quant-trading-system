@@ -346,6 +346,16 @@ Args:
 
 ---
 
+#### GET /backtest/history/export
+
+**导出回测历史**
+
+**响应: **
+
+- **200**: Successful Response
+
+---
+
 #### GET /backtest/history/{record_id}
 
 **获取特定回测记录**
@@ -368,6 +378,21 @@ Args:
 **删除回测记录**
 
 删除特定回测记录
+
+**请求参数: **
+
+- `record_id` （必需）: 无描述
+
+**响应: **
+
+- **200**: Successful Response
+- **422**: Validation Error
+
+---
+
+#### POST /backtest/history/{record_id}/replay
+
+**复跑历史回测**
 
 **请求参数: **
 

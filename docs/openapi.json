@@ -841,6 +841,20 @@
         }
       }
     },
+    "/backtest/history/export": {
+      "get": {
+        "tags": [
+          "Backtest"
+        ],
+        "summary": "导出回测历史",
+        "operationId": "export_backtest_history_backtest_history_export_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          }
+        }
+      }
+    },
     "/backtest/history/{record_id}": {
       "get": {
         "tags": [
@@ -905,6 +919,48 @@
             "content": {
               "application/json": {
                 "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/backtest/history/{record_id}/replay": {
+      "post": {
+        "tags": [
+          "Backtest"
+        ],
+        "summary": "复跑历史回测",
+        "operationId": "replay_backtest_record_backtest_history__record_id__replay_post",
+        "parameters": [
+          {
+            "name": "record_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Record Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BacktestResponse"
+                }
               }
             }
           },

@@ -3,15 +3,15 @@
 保存和管理回测结果历史
 """
 
-import hashlib
 import json
 import logging
 import sqlite3
 import subprocess
-import threading
+from contextlib import closing
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Optional
+from uuid import uuid4
 
 from src.utils.config import PROJECT_ROOT
 from src.utils.data_validation import ensure_json_serializable, normalize_backtest_results
@@ -61,7 +61,7 @@ SUMMARY_METRIC_FIELDS = [
 class BacktestHistory:
     """回测历史管理器"""
 
-    def __init__(self, storage_path: str = None, max_records: int = 100):
+    def __init__(self, storage_path: str | Path | None = None, max_records: int = 100):
         """
         初始化回测历史管理器
 
@@ -78,11 +78,7 @@ class BacktestHistory:
         self.history_file = self.storage_path / "history.json"
         self.sqlite_file = self.storage_path / "history.sqlite3"
         self.max_records = max_records
-        self.history: list[dict] = []
-        self._lock = threading.RLock()
         self._load_history()
-
-        logger.info(f"BacktestHistory initialized with {len(self.history)} records")
 
     @staticmethod
     def _build_summary_metrics(metrics: dict[str, Any]) -> dict[str, Any]:
@@ -120,23 +116,27 @@ class BacktestHistory:
 
     @staticmethod
     def _build_record_summary(record: dict[str, Any]) -> dict[str, Any]:
-        return ensure_json_serializable({
-            "id": record.get("id"),
-            "timestamp": record.get("timestamp"),
-            "record_type": record.get("record_type", "backtest"),
-            "title": record.get("title", ""),
-            "code_version": record.get("code_version", "unknown"),
-            "strategy_version": record.get("strategy_version", record.get("code_version", "unknown")),
-            "symbol": record.get("symbol", "Unknown"),
-            "strategy": record.get("strategy", "Unknown"),
-            "start_date": record.get("start_date", ""),
-            "end_date": record.get("end_date", ""),
-            "metrics": record.get("metrics", {}),
-            "summary_only": True,
-        })
+        return ensure_json_serializable(
+            {
+                "id": record.get("id"),
+                "timestamp": record.get("timestamp"),
+                "record_type": record.get("record_type", "backtest"),
+                "title": record.get("title", ""),
+                "code_version": record.get("code_version", "unknown"),
+                "strategy_version": record.get(
+                    "strategy_version", record.get("code_version", "unknown")
+                ),
+                "symbol": record.get("symbol", "Unknown"),
+                "strategy": record.get("strategy", "Unknown"),
+                "start_date": record.get("start_date", ""),
+                "end_date": record.get("end_date", ""),
+                "metrics": record.get("metrics", {}),
+                "summary_only": True,
+            }
+        )
 
     @staticmethod
-    def _get_code_version() -> str:
+    def get_code_version() -> str:
         try:
             completed = subprocess.run(
                 ["git", "rev-parse", "--short", "HEAD"],
@@ -150,28 +150,28 @@ class BacktestHistory:
             return "unknown"
 
     def _load_history(self):
-        """从文件加载历史记录"""
+        """Migrate or repair existing records once in the SQLite transaction."""
         try:
             self._ensure_database()
-            records = self._load_from_database()
-            changed = False
-
-            if not records and self.history_file.exists():
-                with open(self.history_file, encoding='utf-8') as f:
-                    data = json.load(f)
+            with closing(sqlite3.connect(self.sqlite_file)) as connection, connection:
+                connection.execute("BEGIN IMMEDIATE")
+                if connection.execute("PRAGMA user_version").fetchone()[0] >= 1:
+                    return
+                records = self._load_from_database(connection)
+                imported = not records and self.history_file.exists()
+                if imported:
+                    with self.history_file.open(encoding="utf-8") as source:
+                        data = json.load(source)
                     records = data if isinstance(data, list) else data.get("history", [])
-                changed = True
-
-            repaired, repaired_changed = self._repair_records(records)
-            self.history = repaired
-            if changed or repaired_changed:
-                self._persist()
+                repaired, changed = self._repair_records(records)
+                if imported or changed:
+                    self._write_records(connection, repaired)
+                connection.execute("PRAGMA user_version = 1")
         except Exception as e:
             logger.warning(f"Failed to load history: {e}")
-            self.history = []
 
     def _ensure_database(self):
-        with sqlite3.connect(self.sqlite_file) as connection:
+        with closing(sqlite3.connect(self.sqlite_file)) as connection, connection:
             connection.execute(
                 """
                 CREATE TABLE IF NOT EXISTS backtest_history (
@@ -199,19 +199,24 @@ class BacktestHistory:
             )
             connection.commit()
 
-    def _load_from_database(self) -> list[dict[str, Any]]:
-        if not self.sqlite_file.exists():
-            return []
-
-        with sqlite3.connect(self.sqlite_file) as connection:
-            rows = connection.execute(
-                """
-                SELECT id, timestamp, record_type, title, code_version, strategy_version,
-                       symbol, strategy, start_date, end_date, parameters_json, metrics_json, result_json
-                FROM backtest_history
-                ORDER BY timestamp DESC
-                """
-            ).fetchall()
+    def _load_from_database(
+        self,
+        connection: sqlite3.Connection,
+        *,
+        include_result: bool = True,
+        record_id: str | None = None,
+    ) -> list[dict[str, Any]]:
+        rows = connection.execute(
+            """
+            SELECT id, timestamp, record_type, title, code_version, strategy_version,
+                   symbol, strategy, start_date, end_date, parameters_json, metrics_json,
+                   CASE WHEN :include_result THEN result_json END
+            FROM backtest_history
+            WHERE :record_id IS NULL OR id = :record_id
+            ORDER BY timestamp DESC, rowid DESC
+            """,
+            {"record_id": record_id, "include_result": include_result},
+        ).fetchall()
 
         records = []
         for row in rows:
@@ -243,7 +248,9 @@ class BacktestHistory:
             normalized_record.setdefault("record_type", "backtest")
             normalized_record.setdefault("title", "")
             normalized_record.setdefault("code_version", "unknown")
-            normalized_record.setdefault("strategy_version", normalized_record.get("code_version", "unknown"))
+            normalized_record.setdefault(
+                "strategy_version", normalized_record.get("code_version", "unknown")
+            )
             original_result = record.get("result")
             if isinstance(original_result, dict):
                 if normalized_record.get("record_type") == "backtest":
@@ -271,52 +278,40 @@ class BacktestHistory:
             repaired.append(normalized_record)
         return repaired, changed
 
-    def _persist(self):
-        """保存历史记录到文件"""
-        try:
-            with open(self.history_file, 'w', encoding='utf-8') as f:
-                json.dump(self.history, f, ensure_ascii=False, indent=2, default=str)
-            self._persist_to_database()
-        except Exception as e:
-            logger.error(f"Failed to persist history: {e}")
-
-    def _persist_to_database(self):
-        self._ensure_database()
-        with sqlite3.connect(self.sqlite_file) as connection:
-            connection.execute("DELETE FROM backtest_history")
-            connection.executemany(
-                """
-                INSERT INTO backtest_history (
-                    id, timestamp, record_type, title, code_version, strategy_version,
-                    symbol, strategy, start_date, end_date,
-                    parameters_json, metrics_json, result_json
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                [
-                    (
-                        record.get("id"),
-                        record.get("timestamp"),
-                        record.get("record_type", "backtest"),
-                        record.get("title", ""),
-                        record.get("code_version", "unknown"),
-                        record.get("strategy_version", record.get("code_version", "unknown")),
-                        record.get("symbol", "Unknown"),
-                        record.get("strategy", "Unknown"),
-                        record.get("start_date", ""),
-                        record.get("end_date", ""),
-                        json.dumps(record.get("parameters", {}), ensure_ascii=False),
-                        json.dumps(record.get("metrics", {}), ensure_ascii=False),
-                        json.dumps(record.get("result", {}), ensure_ascii=False),
-                    )
-                    for record in self.history
-                ],
-            )
-            connection.commit()
-
-    def _generate_id(self, result: dict) -> str:
-        """生成唯一ID"""
-        content = f"{result.get('symbol', '')}_{result.get('strategy', '')}_{datetime.now().isoformat()}"
-        return f"bt_{hashlib.sha256(content.encode()).hexdigest()[:12]}"
+    @staticmethod
+    def _write_records(connection: sqlite3.Connection, records: list[dict[str, Any]]) -> None:
+        connection.executemany(
+            """
+            INSERT INTO backtest_history (
+                id, timestamp, record_type, title, code_version, strategy_version,
+                symbol, strategy, start_date, end_date,
+                parameters_json, metrics_json, result_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET
+                record_type=excluded.record_type, title=excluded.title,
+                code_version=excluded.code_version, strategy_version=excluded.strategy_version,
+                parameters_json=excluded.parameters_json, metrics_json=excluded.metrics_json,
+                result_json=excluded.result_json
+            """,
+            [
+                (
+                    record.get("id"),
+                    record.get("timestamp"),
+                    record.get("record_type", "backtest"),
+                    record.get("title", ""),
+                    record.get("code_version", "unknown"),
+                    record.get("strategy_version", record.get("code_version", "unknown")),
+                    record.get("symbol", "Unknown"),
+                    record.get("strategy", "Unknown"),
+                    record.get("start_date", ""),
+                    record.get("end_date", ""),
+                    json.dumps(record.get("parameters", {}), ensure_ascii=False),
+                    json.dumps(record.get("metrics", {}), ensure_ascii=False),
+                    json.dumps(record.get("result", {}), ensure_ascii=False),
+                )
+                for record in records
+            ],
+        )
 
     def save(self, result: dict[str, Any]) -> str:
         """
@@ -328,65 +323,64 @@ class BacktestHistory:
         Returns:
             记录ID
         """
-        with self._lock:
-            record_type = result.get("record_type", "backtest")
-            if record_type == "backtest":
-                result = ensure_json_serializable(normalize_backtest_results(result))
-            else:
-                result = ensure_json_serializable(result)
-            record_id = self._generate_id(result)
+        record_type = result.get("record_type", "backtest")
+        if record_type == "backtest":
+            result = normalize_backtest_results(result)
+        result = ensure_json_serializable(result)
+        record_id = f"bt_{uuid4().hex}"
+        code_version = result.get("code_version") or self.get_code_version()
+        record = {
+            "id": record_id,
+            "timestamp": datetime.now().isoformat(),
+            "record_type": record_type,
+            "title": result.get("title", ""),
+            "code_version": code_version,
+            "strategy_version": result.get("strategy_version") or code_version,
+            "symbol": result.get("symbol", "Unknown"),
+            "strategy": result.get("strategy", "Unknown"),
+            "start_date": result.get("start_date", ""),
+            "end_date": result.get("end_date", ""),
+            "parameters": result.get("parameters", {}),
+            "metrics": self._build_summary_metrics(self._merge_metric_sources(result)),
+            "result": result.get("result") or result.get("backtest_result") or result,
+        }
+        with closing(sqlite3.connect(self.sqlite_file)) as connection, connection:
+            self._write_records(connection, [record])
+            connection.execute(
+                """
+                DELETE FROM backtest_history WHERE rowid IN (
+                    SELECT rowid FROM backtest_history ORDER BY timestamp DESC, rowid DESC
+                    LIMIT -1 OFFSET ?
+                )
+                """,
+                (self.max_records,),
+            )
+        logger.info(f"Saved backtest record: {record_id}")
+        return record_id
 
-            # 提取关键信息
-            metrics = self._merge_metric_sources(result)
-
-            record = {
-                "id": record_id,
-                "timestamp": datetime.now().isoformat(),
-                "record_type": record_type,
-                "title": result.get("title", ""),
-                "code_version": result.get("code_version") or self._get_code_version(),
-                "strategy_version": result.get("strategy_version") or result.get("code_version") or self._get_code_version(),
-                "symbol": result.get("symbol", "Unknown"),
-                "strategy": result.get("strategy", "Unknown"),
-                "start_date": result.get("start_date", ""),
-                "end_date": result.get("end_date", ""),
-                "parameters": result.get("parameters", {}),
-                "metrics": self._build_summary_metrics(metrics),
-                "result": result.get("result") or result.get("backtest_result") or result,
-            }
-
-            # 添加到历史记录
-            self.history.insert(0, record)
-
-            # 限制记录数量
-            if len(self.history) > self.max_records:
-                self.history = self.history[:self.max_records]
-
-            # 持久化
-            self._persist()
-
-            logger.info(f"Saved backtest record: {record_id}")
-            return record_id
-
-    def _filter_history(self, symbol: str = None, strategy: str = None, record_type: str = None) -> list[dict]:
+    def _filter_history(
+        self, symbol=None, strategy=None, record_type=None, *, include_result=True
+    ) -> list[dict]:
         """Return filtered history records without pagination."""
-        filtered = self.history
+        with closing(sqlite3.connect(self.sqlite_file)) as connection:
+            filtered = self._load_from_database(connection, include_result=include_result)
 
         if symbol:
             filtered = [
-                record for record in filtered
-                if record.get("symbol", "").upper() == symbol.upper()
+                record for record in filtered if record.get("symbol", "").upper() == symbol.upper()
             ]
 
         if strategy:
             filtered = [
-                record for record in filtered
+                record
+                for record in filtered
                 if record.get("strategy", "").lower() == strategy.lower()
             ]
 
         if record_type:
             filtered = [
-                record for record in filtered
+                record
+                for record in filtered
                 if record.get("record_type", "backtest").lower() == record_type.lower()
             ]
 
@@ -394,10 +388,10 @@ class BacktestHistory:
 
     def get_history(
         self,
-        limit: int = 20,
-        symbol: str = None,
-        strategy: str = None,
-        record_type: str = None,
+        limit: int | None = 20,
+        symbol: str | None = None,
+        strategy: str | None = None,
+        record_type: str | None = None,
         offset: int = 0,
         summary_only: bool = False,
     ) -> list[dict]:
@@ -412,14 +406,18 @@ class BacktestHistory:
         Returns:
             历史记录列表
         """
-        with self._lock:
-            filtered = self._filter_history(symbol=symbol, strategy=strategy, record_type=record_type)
-            start = max(offset, 0)
-            end = start + limit if limit is not None else None
-            page = filtered[start:end]
-            if summary_only:
-                return [self._build_record_summary(record) for record in page]
-            return page
+        filtered = self._filter_history(
+            symbol=symbol,
+            strategy=strategy,
+            record_type=record_type,
+            include_result=not summary_only,
+        )
+        start = max(offset, 0)
+        end = start + limit if limit is not None else None
+        page = filtered[start:end]
+        if summary_only:
+            return [self._build_record_summary(record) for record in page]
+        return page
 
     def get_by_id(self, record_id: str) -> Optional[dict]:
         """
@@ -431,86 +429,75 @@ class BacktestHistory:
         Returns:
             记录详情或 None
         """
-        with self._lock:
-            for record in self.history:
-                if record.get("id") == record_id:
-                    return record
-            return None
+        with closing(sqlite3.connect(self.sqlite_file)) as connection:
+            records = self._load_from_database(connection, record_id=record_id)
+        return records[0] if records else None
 
     def delete(self, record_id: str) -> bool:
-        """
-        删除记录
-
-        Args:
-            record_id: 记录ID
-
-        Returns:
-            是否删除成功
-        """
-        with self._lock:
-            original_length = len(self.history)
-            self.history = [r for r in self.history if r.get("id") != record_id]
-
-            if len(self.history) < original_length:
-                self._persist()
-                logger.info(f"Deleted backtest record: {record_id}")
-                return True
-            return False
+        """Delete one history record."""
+        with closing(sqlite3.connect(self.sqlite_file)) as connection, connection:
+            cursor = connection.execute("DELETE FROM backtest_history WHERE id = ?", (record_id,))
+        return cursor.rowcount > 0
 
     def clear(self):
         """清空所有历史记录"""
-        with self._lock:
-            self.history = []
-            self._persist()
-            logger.info("Cleared all backtest history")
+        with closing(sqlite3.connect(self.sqlite_file)) as connection, connection:
+            connection.execute("DELETE FROM backtest_history")
 
-    def get_statistics(self, symbol: str = None, strategy: str = None, record_type: str = None) -> dict[str, Any]:
+    def export_json(self) -> str:
+        """Export a snapshot in the same format accepted by the legacy importer."""
+        return json.dumps(self.get_history(limit=None), ensure_ascii=False, indent=2)
+
+    def get_statistics(
+        self, symbol: str | None = None, strategy: str | None = None, record_type: str | None = None
+    ) -> dict[str, Any]:
         """
         获取历史统计信息
 
         Returns:
             统计信息字典
         """
-        with self._lock:
-            filtered_history = self._filter_history(symbol=symbol, strategy=strategy, record_type=record_type)
+        filtered_history = self._filter_history(
+            symbol=symbol, strategy=strategy, record_type=record_type, include_result=False
+        )
 
-            if not filtered_history:
-                return {
-                    "total_records": 0,
-                    "strategies": {},
-                    "symbols": {},
-                    "record_types": {},
-                    "avg_return": 0,
-                    "strategy_count": 0,
-                    "latest_record_at": None,
-                }
-
-            strategies = {}
-            symbols = {}
-            record_types = {}
-            total_return = 0
-
-            for record in filtered_history:
-                strategy = record.get("strategy", "Unknown")
-                symbol = record.get("symbol", "Unknown")
-                record_type = record.get("record_type", "backtest")
-
-                strategies[strategy] = strategies.get(strategy, 0) + 1
-                symbols[symbol] = symbols.get(symbol, 0) + 1
-                total_return += record.get("metrics", {}).get("total_return", 0)
-                record_types[record_type] = record_types.get(record_type, 0) + 1
-
+        if not filtered_history:
             return {
-                "total_records": len(filtered_history),
-                "strategies": strategies,
-                "symbols": symbols,
-                "record_types": record_types,
-                "avg_return": total_return / len(filtered_history) if filtered_history else 0,
-                "strategy_count": len(strategies),
-                "latest_record_at": filtered_history[0].get("timestamp") if filtered_history else None,
-                "most_tested_symbol": max(symbols, key=symbols.get) if symbols else None,
-                "most_used_strategy": max(strategies, key=strategies.get) if strategies else None
+                "total_records": 0,
+                "strategies": {},
+                "symbols": {},
+                "record_types": {},
+                "avg_return": 0,
+                "strategy_count": 0,
+                "latest_record_at": None,
             }
+
+        strategies = {}
+        symbols = {}
+        record_types = {}
+        total_return = 0
+
+        for record in filtered_history:
+            strategy = record.get("strategy", "Unknown")
+            symbol = record.get("symbol", "Unknown")
+            record_type = record.get("record_type", "backtest")
+
+            strategies[strategy] = strategies.get(strategy, 0) + 1
+            symbols[symbol] = symbols.get(symbol, 0) + 1
+            total_return += record.get("metrics", {}).get("total_return", 0)
+            record_types[record_type] = record_types.get(record_type, 0) + 1
+
+        return {
+            "total_records": len(filtered_history),
+            "strategies": strategies,
+            "symbols": symbols,
+            "record_types": record_types,
+            "avg_return": total_return / len(filtered_history) if filtered_history else 0,
+            "strategy_count": len(strategies),
+            "latest_record_at": filtered_history[0].get("timestamp") if filtered_history else None,
+            "most_tested_symbol": max(symbols, key=symbols.get) if symbols else None,
+            "most_used_strategy": max(strategies, key=strategies.get) if strategies else None,
+        }
 
 
 # 全局实例

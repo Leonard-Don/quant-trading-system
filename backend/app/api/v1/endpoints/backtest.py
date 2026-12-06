@@ -751,6 +751,7 @@ def run_backtest(request: BacktestRequest):
             permanent_impact_bps=request.permanent_impact_bps,
             execution_lag=request.execution_lag,
             max_holding_days=request.max_holding_days,
+            record_inputs=True,
         )
 
         total_return = results.get("total_return", 0)
@@ -962,6 +963,15 @@ async def get_backtest_stats(
         return {"success": False, "error": str(e)}
 
 
+@router.get("/history/export", summary="导出回测历史", response_class=Response)
+def export_backtest_history():
+    return Response(
+        content=backtest_history.export_json(),
+        media_type="application/json",
+        headers={"Content-Disposition": 'attachment; filename="backtest-history.json"'},
+    )
+
+
 @router.get("/history/{record_id}", summary="获取特定回测记录")
 async def get_backtest_record(record_id: str):
     """根据ID获取回测记录详情"""
@@ -969,6 +979,39 @@ async def get_backtest_record(record_id: str):
     if not record:
         raise HTTPException(status_code=404, detail="Record not found")
     return ensure_json_serializable({"success": True, "data": record})
+
+
+@router.post("/history/{record_id}/replay", response_model=BacktestResponse, summary="复跑历史回测")
+def replay_backtest_record(record_id: str):
+    record = backtest_history.get_by_id(record_id)
+    if not record:
+        raise HTTPException(status_code=404, detail="Record not found")
+    inputs = (record.get("result") or {}).get("replay_inputs")
+    if not inputs:
+        raise HTTPException(status_code=409, detail="该历史记录未保存复跑所需的输入")
+
+    request = BacktestRequest.model_validate(inputs["request"])
+    data = _fetch_backtest_data(request.symbol, request.start_date, request.end_date)
+    current_data = backtest_runtime.describe_backtest_data(data)
+    original_data = inputs["data"]
+    current_version = backtest_history.get_code_version()
+    original_version = record.get("code_version", "unknown")
+    arguments = request.model_dump(exclude={"strategy"})
+    results, _ = run_backtest_pipeline(
+        strategy_name=request.strategy, data=data, **arguments, **inputs["frictions"]
+    )
+    return BacktestResponse(
+        success=True,
+        data={
+            "result": results,
+            "original_total_return": record["metrics"].get("total_return"),
+            "original_data": original_data,
+            "current_data": current_data,
+            "data_changed": current_data != original_data,
+            "original_code_version": original_version,
+            "current_code_version": current_version,
+        },
+    )
 
 
 @router.delete("/history/{record_id}", summary="删除回测记录")
