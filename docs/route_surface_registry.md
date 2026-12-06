@@ -7,12 +7,14 @@ This document mirrors `backend/app/api/v1/route_surface_registry.py` and explain
 - Do not call an endpoint dead from one heuristic. A route with no frontend usage may be API-only, internal/ops, or deprecated compatibility.
 - New frontend work should use the typed service helpers in `frontend/src/services/api.js` rather than hard-coding paths in components.
 - Deprecated compatibility routes should not gain new UI entries. Remove them only after a compatibility window and log review.
-- Product-grade engines should have at least one frontend service helper even if no large UI panel exists yet.
+- Add a frontend service helper when a production frontend caller needs the endpoint.
 
 ## API-only / ops surfaces
 
 - `POST /analysis/comprehensive`: aggregate API for notebooks/scripts; UI should prefer narrower analysis panel endpoints.
 - `POST /backtest/report/base64`: report export automation surface; UI should prefer rendered dashboard/export utilities.
+- `POST /backtest/compare/significance`, `POST /backtest/impact-analysis`, `POST /backtest/monte-carlo`, and `POST /backtest/multi-period` support advanced backtest studies through direct and `/async` API calls.
+- `GET /infrastructure/status` provides infrastructure status to operations clients.
 - `GET /market-data/sources/health`: ops/admin diagnostic surface; only wire to UI if an explicit admin health panel is built.
 
 ## Deprecated compatibility surfaces
