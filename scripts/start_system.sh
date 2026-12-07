@@ -11,7 +11,7 @@ BACKEND_PID_FILE="$LOG_DIR/backend.pid"
 FRONTEND_PID_FILE="$LOG_DIR/frontend.pid"
 TMUX_SESSION="${QUANT_SYSTEM_TMUX_SESSION:-quant-trading-system}"
 
-BACKEND_HOST="${BACKEND_HOST:-localhost}"
+BACKEND_HOST="${BACKEND_HOST:-127.0.0.1}"
 BACKEND_PORT="${BACKEND_PORT:-8000}"
 FRONTEND_HOST="${FRONTEND_HOST:-localhost}"
 FRONTEND_PORT="${FRONTEND_PORT:-3000}"
@@ -450,7 +450,9 @@ ensure_port_available "$BACKEND_PORT" "后端服务" "$BACKEND_PID_FILE"
 ensure_port_available "$FRONTEND_PORT" "前端服务" "$FRONTEND_PID_FILE"
 
 log_info "🔧 启动后端服务..."
-API_RELOAD=false "$PYTHON_BIN" "$PROJECT_ROOT/scripts/start_backend.py" >"$LOG_DIR/backend.log" 2>&1 &
+API_HOST="$BACKEND_HOST" API_PORT="$BACKEND_PORT" API_RELOAD=false \
+    FRONTEND_URL="${FRONTEND_URL:-http://${FRONTEND_HOST}:${FRONTEND_PORT}}" \
+    "$PYTHON_BIN" "$PROJECT_ROOT/scripts/start_backend.py" >"$LOG_DIR/backend.log" 2>&1 &
 BACKEND_PID=$!
 STARTED_BACKEND=1
 echo "$BACKEND_PID" > "$BACKEND_PID_FILE"
@@ -464,6 +466,9 @@ log_info "   - API文档: http://${BACKEND_HOST}:${BACKEND_PORT}/docs"
 log_info "🎨 启动前端服务..."
 (
     cd "$FRONTEND_DIR"
+    QTS_DEV_FRONTEND_PORT="$FRONTEND_PORT" \
+    QTS_DEV_API_TARGET="http://${BACKEND_HOST}:${BACKEND_PORT}" \
+    VITE_API_URL="${VITE_API_URL:-http://${BACKEND_HOST}:${BACKEND_PORT}}" \
     BROWSER=none npm start
 ) >"$LOG_DIR/frontend.log" 2>&1 &
 FRONTEND_PID=$!

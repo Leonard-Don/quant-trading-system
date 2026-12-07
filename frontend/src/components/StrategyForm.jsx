@@ -6,6 +6,7 @@ import {
   InputNumber,
   DatePicker,
   Button,
+  Checkbox,
   Dropdown,
   Modal,
   Tag,
@@ -193,6 +194,7 @@ const StrategyForm = ({ strategies, onSubmit, loading }) => {
   const [dateRangeEdited, setDateRangeEdited] = useState(false);
   const [saveModalVisible, setSaveModalVisible] = useState(false);
   const [configName, setConfigName] = useState('');
+  const [captureSnapshot, setCaptureSnapshot] = useState(false);
   const watchedValues = Form.useWatch([], form);
   const selectedStrategyDetails = selectedStrategy ? getStrategyDetails(selectedStrategy.name) : null;
   const hasStrategyParameters = Boolean(selectedStrategy && selectedStrategy.parameters && Object.keys(selectedStrategy.parameters).length > 0);
@@ -428,6 +430,7 @@ const StrategyForm = ({ strategies, onSubmit, loading }) => {
 
   const handleSubmit = (values) => {
     const formData = {
+      ...(captureSnapshot ? { captureSnapshot: true } : {}),
       symbol: values.symbol,
       strategy: values.strategy,
       start_date: values.dateRange[0].format(DATE_FORMAT),
@@ -808,6 +811,9 @@ const StrategyForm = ({ strategies, onSubmit, loading }) => {
             </div>
 
             <Form.Item className="strategy-form-actions">
+              <Checkbox checked={captureSnapshot} onChange={(event) => setCaptureSnapshot(event.target.checked)}>
+                生成可下载的行情快照
+              </Checkbox>
               <div className="strategy-form-actions__row">
                 <Button
                   type="primary"
@@ -822,6 +828,12 @@ const StrategyForm = ({ strategies, onSubmit, loading }) => {
                 </Button>
 
                 <div className="strategy-form-actions__secondary">
+                  <Button
+                    disabled={loading}
+                    onClick={() => onSubmit({ symbol: 'DEMO', strategy: 'buy_and_hold', sample: true, captureSnapshot })}
+                  >
+                    运行离线样本
+                  </Button>
                   <Button
                     icon={<SaveOutlined />}
                     aria-label="保存配置"

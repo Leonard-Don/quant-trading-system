@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useCallback } from 'react';
-import { AutoComplete, Table, Button, Tag, Space, Popconfirm, Tooltip, Modal, Descriptions, Select } from 'antd';
+import { AutoComplete, Table, Button, Tag, Space, Popconfirm, Tooltip, Modal, Descriptions, Select, Upload } from 'antd';
 import { Panel } from '../design/components';
 import {
     HistoryOutlined,
@@ -413,11 +413,11 @@ const BacktestHistory = ({ highlightRecordId = '' }) => {
         setDetailVisible(true);
     };
 
-    const handleReplay = async (recordId) => {
+    const handleReplay = async (recordId, snapshot) => {
         setReplayingId(recordId);
         setReplay(null);
         try {
-            const response = await replayBacktestRecord(recordId);
+            const response = await replayBacktestRecord(recordId, snapshot);
             if (response?.success && response.data) {
                 setReplay({ id: recordId, data: response.data });
             } else {
@@ -428,6 +428,22 @@ const BacktestHistory = ({ highlightRecordId = '' }) => {
         } finally {
             setReplayingId(null);
         }
+    };
+
+    const replaySnapshotFile = async (recordId, file) => {
+        try {
+            if (file.size > 20 * 1024 * 1024) {
+                throw new Error('快照文件不能超过 20 MB');
+            }
+            const snapshot = JSON.parse(await file.text());
+            if (!snapshot || snapshot.version !== 1) {
+                throw new Error('不支持的行情快照文件');
+            }
+            await handleReplay(recordId, snapshot);
+        } catch (error) {
+            message.error(error.message || '无法读取行情快照');
+        }
+        return Upload.LIST_IGNORE;
     };
 
     const handleDownloadReport = async (record) => {
@@ -1021,6 +1037,17 @@ const BacktestHistory = ({ highlightRecordId = '' }) => {
                             复跑回测
                         </Button>
                     ),
+                    selectedRecord?.result?.replay_inputs && (
+                        <Upload
+                            key="replay-snapshot"
+                            accept=".json,application/json"
+                            showUploadList={false}
+                            disabled={replayingId !== null}
+                            beforeUpload={(file) => replaySnapshotFile(selectedRecord.id, file)}
+                        >
+                            <Button disabled={replayingId !== null}>导入行情快照并复跑</Button>
+                        </Upload>
+                    ),
                     selectedRecord && (
                         <Button
                             key="download"
@@ -1054,7 +1081,10 @@ const BacktestHistory = ({ highlightRecordId = '' }) => {
                                 </Descriptions.Item>
                                 <Descriptions.Item label="标题">{selectedRecord.title || getRecordStrategyLabel(selectedRecord)}</Descriptions.Item>
                                 <Descriptions.Item label="策略">{getRecordStrategyLabel(selectedRecord)}</Descriptions.Item>
-                                <Descriptions.Item label="股票">{selectedRecord.symbol}</Descriptions.Item>
+                                <Descriptions.Item label="股票">
+                                    {selectedRecord.symbol}
+                                    {selectedRecord.result?.replay_inputs?.data?.source === 'synthetic_demo' && ' · 离线合成样本'}
+                                </Descriptions.Item>
                                 <Descriptions.Item label="开始日期">{selectedRecord.start_date}</Descriptions.Item>
                                 <Descriptions.Item label="结束日期">{selectedRecord.end_date}</Descriptions.Item>
                                 <Descriptions.Item label="记录时间">{new Date(selectedRecord.timestamp).toLocaleString()}</Descriptions.Item>
@@ -1091,6 +1121,7 @@ const BacktestHistory = ({ highlightRecordId = '' }) => {
                                     </Descriptions.Item>
                                     <Descriptions.Item label="行情">
                                         {replay.data.data_changed ? '输入已变化' : '输入指纹及来源一致'}
+                                        {replay.data.replay_source === 'snapshot' && ' · 使用导入的行情快照'}
                                         {' · '}{replay.data.original_data.source} → {replay.data.current_data.source}
                                     </Descriptions.Item>
                                     <Descriptions.Item label="代码版本">

@@ -3,6 +3,8 @@ import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import path from "node:path";
 
+const backendTarget = process.env.QTS_DEV_API_TARGET || "http://127.0.0.1:8000";
+
 // Vite config for the quant-trading-system frontend.
 // Replaces react-scripts (CRA, deprecated). Build output stays at
 // `build/` so existing CI / start_system.sh references keep working.
@@ -20,17 +22,17 @@ export default defineConfig({
   },
   // Local dev port matches what start_system.sh / e2e expect.
   server: {
-    port: 3000,
+    port: Number(process.env.QTS_DEV_FRONTEND_PORT || 3000),
     strictPort: true,
     // CRA's `proxy` field in package.json is replaced by explicit proxy here.
     // Both /api/* HTTP and /ws/* WebSocket upgrade through the same backend.
     proxy: {
       "/api": {
-        target: "http://127.0.0.1:8000",
+        target: backendTarget,
         changeOrigin: true,
       },
       "/ws": {
-        target: "ws://127.0.0.1:8000",
+        target: backendTarget.replace(/^http/, "ws"),
         ws: true,
       },
     },

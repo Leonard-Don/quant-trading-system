@@ -20,6 +20,7 @@ from backend.app.api.v1.endpoints._backtest_impact import (
 )
 from backend.app.core.task_queue import task_queue_manager
 from backend.app.schemas.backtest import BacktestRequest
+from backend.app.services.backtest.market_snapshot import make_snapshot
 from backend.app.services.runtime_state import get_data_manager
 from src.analytics.dashboard import PerformanceAnalyzer
 from src.backtest.backtester import Backtester, ashare_cost_profile
@@ -351,6 +352,7 @@ def run_backtest_pipeline(
     price_limit_pct: Optional[float] = None,
     data=None,
     record_inputs: bool = False,
+    capture_snapshot: bool = False,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Run the normalized backtest execution pipeline used by all endpoints.
 
@@ -380,6 +382,13 @@ def run_backtest_pipeline(
     if data is None:
         data = _fetch_backtest_data(symbol, fetch_start, fetch_end)
     data_info = describe_backtest_data(data) if record_inputs else None
+    snapshot = None
+    snapshot_error = None
+    if capture_snapshot:
+        try:
+            snapshot = make_snapshot(data)
+        except ValueError:
+            snapshot_error = "当前行情不支持导出快照，请使用日线数据"
 
     is_valid, error_msg, cleaned_params = StrategyValidator.validate_strategy_params(
         strategy_name, parameters or {}
@@ -484,6 +493,10 @@ def run_backtest_pipeline(
         }
     results = normalize_backtest_results(results)
     results = ensure_json_serializable(results)
+    if snapshot is not None:
+        results["market_snapshot"] = snapshot.model_dump(mode="json")
+    if snapshot_error is not None:
+        results["market_snapshot_error"] = snapshot_error
     return results, cleaned_params
 
 

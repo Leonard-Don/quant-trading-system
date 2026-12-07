@@ -21,6 +21,12 @@ from backend.app.schemas.backtest import (
     WalkForwardRequest,
 )
 from backend.app.services.backtest import runtime as backtest_runtime
+from backend.app.services.backtest.market_snapshot import (
+    SAMPLE_SOURCE,
+    MarketSnapshot,
+    restore_snapshot,
+    sample_market_data,
+)
 from backend.app.services.backtest.runtime import (
     STRATEGIES,
     CompareRequest,
@@ -726,13 +732,23 @@ async def run_portfolio_strategy_backtest(request: PortfolioStrategyRequest):
     summary="运行策略回测",
 )
 @timing_decorator
-def run_backtest(request: BacktestRequest):
+def run_backtest(request: BacktestRequest, sample: bool = False, capture_snapshot: bool = False):
     """
     运行交易策略回测
     """
     logger.info(f"Starting backtest for {request.symbol} with strategy {request.strategy}")
 
     try:
+        data = None
+        if sample:
+            data = sample_market_data()
+            request = request.model_copy(
+                update={
+                    "symbol": "DEMO",
+                    "start_date": data.index[0].date().isoformat(),
+                    "end_date": data.index[-1].date().isoformat(),
+                }
+            )
         results, cleaned_params = run_backtest_pipeline(
             symbol=request.symbol,
             strategy_name=request.strategy,
@@ -752,8 +768,12 @@ def run_backtest(request: BacktestRequest):
             execution_lag=request.execution_lag,
             max_holding_days=request.max_holding_days,
             record_inputs=True,
+            data=data,
+            capture_snapshot=capture_snapshot,
         )
 
+        snapshot = results.pop("market_snapshot", None)
+        snapshot_error = results.pop("market_snapshot_error", None)
         total_return = results.get("total_return", 0)
         logger.info(f"Backtest completed successfully. Total return: {total_return: .2%}")
 
@@ -776,6 +796,10 @@ def run_backtest(request: BacktestRequest):
         except Exception as e:
             logger.warning(f"Failed to save backtest history: {e}")
 
+        if snapshot is not None:
+            results["market_snapshot"] = snapshot
+        if snapshot_error is not None:
+            results["market_snapshot_error"] = snapshot_error
         return BacktestResponse(success=True, data=results)
 
     except HTTPException:
@@ -982,7 +1006,7 @@ async def get_backtest_record(record_id: str):
 
 
 @router.post("/history/{record_id}/replay", response_model=BacktestResponse, summary="复跑历史回测")
-def replay_backtest_record(record_id: str):
+def replay_backtest_record(record_id: str, snapshot: MarketSnapshot | None = None):
     record = backtest_history.get_by_id(record_id)
     if not record:
         raise HTTPException(status_code=404, detail="Record not found")
@@ -992,9 +1016,26 @@ def replay_backtest_record(record_id: str):
         raise HTTPException(status_code=409, detail="该历史记录未保存复跑所需的输入")
 
     request = BacktestRequest.model_validate(inputs["request"])
-    data = _fetch_backtest_data(request.symbol, request.start_date, request.end_date)
-    current_data = backtest_runtime.describe_backtest_data(data)
     original_data = inputs["data"]
+    replay_source = "provider"
+    if snapshot is not None:
+        try:
+            data = restore_snapshot(snapshot)
+        except (ValueError, TypeError, OverflowError, KeyError) as exc:
+            raise HTTPException(status_code=422, detail="无法读取行情快照") from exc
+        data.attrs.update(
+            source=original_data["source"], price_adjustment=original_data["adjustment"]
+        )
+        replay_source = "snapshot"
+    elif original_data["source"] == SAMPLE_SOURCE:
+        data = sample_market_data()
+        replay_source = "sample"
+    else:
+        data = _fetch_backtest_data(request.symbol, request.start_date, request.end_date)
+    current_data = backtest_runtime.describe_backtest_data(data)
+    if snapshot is not None and current_data != original_data:
+        raise HTTPException(status_code=409, detail="快照与这条回测记录的行情指纹不符")
+
     current_version = backtest_history.get_code_version()
     original_version = record.get("code_version", "unknown")
     arguments = request.model_dump(exclude={"strategy"})
@@ -1012,6 +1053,7 @@ def replay_backtest_record(record_id: str):
             "original_data": original_data,
             "current_data": current_data,
             "data_changed": current_data != original_data,
+            "replay_source": replay_source,
             "original_code_version": original_version,
             "current_code_version": current_version,
         },

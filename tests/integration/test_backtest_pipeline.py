@@ -144,6 +144,62 @@ def test_replay_checks_market_data_and_reuses_execution_settings(monkeypatch, tm
     assert error.value.status_code == 409
 
 
+def test_portable_snapshot_replays_original_fills_and_equity(monkeypatch, tmp_path):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from backend.app.api.v1.endpoints import backtest
+    from src.backtest.history import BacktestHistory
+
+    frame = _synthetic_ohlcv().tz_localize("America/New_York")
+    frame["returns"] = frame["close"].pct_change()
+    frame.attrs.update(source="offline_fixture", price_adjustment="fixture_adjusted")
+    history = BacktestHistory(tmp_path)
+    monkeypatch.setattr(backtest, "backtest_history", history)
+    monkeypatch.setattr(backtest.data_manager, "get_historical_data", lambda **_: frame.copy())
+    app = FastAPI()
+    app.include_router(backtest.router, prefix="/backtest")
+    client = TestClient(app)
+    response = client.post(
+        "/backtest/?capture_snapshot=true",
+        json={"symbol": "600000.SS", "strategy": "buy_and_hold", "execution_lag": 2},
+    )
+    assert response.json()["success"], response.text
+    original = response.json()["data"]
+    record_id = original["history_record_id"]
+    assert "market_snapshot" not in history.get_by_id(record_id)["result"]
+    snapshot = original["market_snapshot"]
+    url = f"/backtest/history/{record_id}/replay"
+
+    frame["close"] *= 0.99
+    assert client.post(url).json()["data"]["data_changed"] is True
+
+    def fail_provider(**_):
+        pytest.fail("Snapshot replay must not call the market-data provider")
+
+    monkeypatch.setattr(backtest.data_manager, "get_historical_data", fail_provider)
+    replay = client.post(url, json=snapshot).json()["data"]
+    assert replay["replay_source"] == "snapshot"
+    assert not replay["data_changed"]
+    assert original["trades"]
+    assert replay["result"]["trades"] == original["trades"]
+    assert replay["result"]["portfolio_history"] == original["portfolio_history"]
+    snapshot["columns"][0]["values"][0] = "1.0"
+    assert client.post(url, json=snapshot).status_code == 409
+
+    response = client.post(
+        "/backtest/?sample=true", json={"symbol": "DEMO", "strategy": "buy_and_hold"}
+    )
+    sample = response.json()["data"]
+    assert sample["replay_inputs"]["data"]["source"] == "synthetic_demo"
+    assert (
+        client.post(f"/backtest/history/{sample['history_record_id']}/replay").json()["data"][
+            "replay_source"
+        ]
+        == "sample"
+    )
+
+
 def test_pipeline_runs_end_to_end(patched_data_manager):
     dm, raw_df = patched_data_manager
 

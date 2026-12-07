@@ -12,10 +12,13 @@
 
 ## 本地启动
 
+使用 Python 3.13 和 Node.js 22（至少 22.12）。
+
 ```bash
-pip install -r requirements-dev.txt
-cd frontend && npm install
-cd ..
+cp .env.example .env
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements-dev.txt
+npm ci --prefix frontend
 ./scripts/start_system.sh
 ```
 
