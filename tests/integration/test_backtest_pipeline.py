@@ -194,6 +194,16 @@ def test_portable_snapshot_replays_original_fills_and_equity(monkeypatch, tmp_pa
     )
     sample = response.json()["data"]
     assert sample["replay_inputs"]["data"]["source"] == "synthetic_demo"
+    listing = client.get("/backtest/history?summary_only=true").json()
+    assert listing["total"] == 2
+    assert (
+        next(row for row in listing["data"] if row["symbol"] == "DEMO")["data_source"]
+        == "synthetic_demo"
+    )
+    stats = client.get("/backtest/history/stats").json()["data"]
+    assert (stats["total_records"], stats["sample_records"], stats["research_records"]) == (2, 1, 1)
+    assert stats["avg_return"] == pytest.approx(original["total_return"])
+    assert client.get("/backtest/history/stats?symbol=DEMO").json()["data"]["research_records"] == 0
     assert (
         client.post(f"/backtest/history/{sample['history_record_id']}/replay").json()["data"][
             "replay_source"

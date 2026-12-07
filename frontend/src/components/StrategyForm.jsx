@@ -536,14 +536,17 @@ const StrategyForm = ({ strategies, onSubmit, loading }) => {
           </div>
           <div>
             <div className="workspace-title__text">策略回测配置</div>
-            <div className="workspace-title__hint">把输入、参数和本地配置整理成一条清晰的实验流，再运行进入结果工作区。</div>
+            <div className="workspace-title__hint">首次使用可直接运行固定的合成行情，无需配置数据源。</div>
           </div>
         </div>
       }
       actions={
-        <Tag color={savedConfigs.length > 0 ? 'blue' : 'default'}>
-          {savedConfigs.length > 0 ? `${savedConfigs.length} 个本地配置` : '未保存配置'}
-        </Tag>
+        <Button
+          disabled={loading}
+          onClick={() => onSubmit({ symbol: 'DEMO', strategy: 'buy_and_hold', sample: true, captureSnapshot })}
+        >
+          运行离线样本
+        </Button>
       }
       style={{
         margin: '0 0 20px 0',
@@ -828,12 +831,6 @@ const StrategyForm = ({ strategies, onSubmit, loading }) => {
                 </Button>
 
                 <div className="strategy-form-actions__secondary">
-                  <Button
-                    disabled={loading}
-                    onClick={() => onSubmit({ symbol: 'DEMO', strategy: 'buy_and_hold', sample: true, captureSnapshot })}
-                  >
-                    运行离线样本
-                  </Button>
                   <Button
                     icon={<SaveOutlined />}
                     aria-label="保存配置"

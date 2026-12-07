@@ -14,12 +14,12 @@ from backend.app.schemas.backtest import (
 )
 from backend.app.services.backtest import runtime as backtest_runtime
 from backend.app.services.backtest.market_snapshot import (
-    SAMPLE_SOURCE,
     MarketSnapshot,
     restore_snapshot,
     sample_market_data,
 )
 from src.backtest.history import backtest_history
+from src.backtest.provenance import SAMPLE_SOURCE
 from src.utils.data_validation import ensure_json_serializable
 
 router = APIRouter()
