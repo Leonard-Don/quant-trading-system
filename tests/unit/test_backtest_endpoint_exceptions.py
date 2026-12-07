@@ -3,7 +3,7 @@ import asyncio
 import pytest
 from fastapi import HTTPException
 
-from backend.app.api.v1.endpoints import backtest
+from backend.app.api.v1.endpoints import backtest, backtest_history, backtest_reports
 from backend.app.core.error_handler import AppException
 
 
@@ -69,9 +69,7 @@ def test_async_backtest_queue_endpoint_preserves_app_exception_message(monkeypat
     monkeypatch.setattr(backtest, "_submit_async_backtest_task", raise_app_exception)
 
     response = asyncio.run(
-        backtest.queue_backtest_monte_carlo(
-            _request_for("queue_backtest_monte_carlo")
-        )
+        backtest.queue_backtest_monte_carlo(_request_for("queue_backtest_monte_carlo"))
     )
 
     assert response == {"success": False, "error": "task queue rejected request"}
@@ -101,9 +99,7 @@ def test_async_backtest_queue_endpoints_do_not_swallow_programmer_errors(
 
 
 def _batch_request():
-    return backtest.BatchBacktestRequest(
-        tasks=[{"symbol": "AAPL", "strategy": "buy_and_hold"}]
-    )
+    return backtest.BatchBacktestRequest(tasks=[{"symbol": "AAPL", "strategy": "buy_and_hold"}])
 
 
 def test_run_batch_backtest_reraises_http_exception(monkeypatch):
@@ -120,7 +116,7 @@ def test_run_batch_backtest_reraises_http_exception(monkeypatch):
 
 
 def _advanced_history_request():
-    return backtest.AdvancedHistorySaveRequest(
+    return backtest_history.AdvancedHistorySaveRequest(
         record_type="batch_backtest",
         title="Batch AAPL",
         symbol="AAPL",
@@ -132,16 +128,16 @@ def _advanced_history_request():
 
 
 def _report_request():
-    return backtest.ReportRequest(symbol="AAPL", strategy="buy_and_hold")
+    return backtest_reports.ReportRequest(symbol="AAPL", strategy="buy_and_hold")
 
 
 def test_backtest_history_endpoint_preserves_runtime_error_response(monkeypatch):
     def raise_history_error(*args, **kwargs):
         raise RuntimeError("history store unavailable")
 
-    monkeypatch.setattr(backtest.backtest_history, "get_statistics", raise_history_error)
+    monkeypatch.setattr(backtest_history.backtest_history, "get_statistics", raise_history_error)
 
-    response = asyncio.run(backtest.get_backtest_history(limit=3))
+    response = asyncio.run(backtest_history.get_backtest_history(limit=3))
 
     assert response == {"success": False, "error": "history store unavailable"}
 
@@ -153,9 +149,9 @@ def test_backtest_stats_endpoint_preserves_app_exception_response(monkeypatch):
             error_code="BACKTEST_HISTORY_STATS_FAILED",
         )
 
-    monkeypatch.setattr(backtest.backtest_history, "get_statistics", raise_stats_error)
+    monkeypatch.setattr(backtest_history.backtest_history, "get_statistics", raise_stats_error)
 
-    response = asyncio.run(backtest.get_backtest_stats(symbol="AAPL"))
+    response = asyncio.run(backtest_history.get_backtest_stats(symbol="AAPL"))
 
     assert response == {"success": False, "error": "history statistics rejected"}
 
@@ -164,10 +160,10 @@ def test_save_advanced_history_record_preserves_value_error_response(monkeypatch
     def raise_save_error(*args, **kwargs):
         raise ValueError("advanced history payload invalid")
 
-    monkeypatch.setattr(backtest.backtest_history, "save", raise_save_error)
+    monkeypatch.setattr(backtest_history.backtest_history, "save", raise_save_error)
 
     response = asyncio.run(
-        backtest.save_advanced_history_record(_advanced_history_request())
+        backtest_history.save_advanced_history_record(_advanced_history_request())
     )
 
     assert response == {"success": False, "error": "advanced history payload invalid"}
@@ -177,10 +173,10 @@ def test_generate_report_raises_http_500_with_generic_detail(monkeypatch):
     def raise_report_error(*args, **kwargs):
         raise RuntimeError("report renderer unavailable")
 
-    monkeypatch.setattr(backtest, "_build_report_pdf", raise_report_error)
+    monkeypatch.setattr(backtest_reports, "_build_report_pdf", raise_report_error)
 
     with pytest.raises(HTTPException) as exc_info:
-        asyncio.run(backtest.generate_report(_report_request()))
+        asyncio.run(backtest_reports.generate_report(_report_request()))
 
     assert exc_info.value.status_code == 500
     # Raw exception text must NOT be forwarded to the client.
@@ -192,9 +188,9 @@ def test_generate_report_base64_preserves_runtime_error_response(monkeypatch):
     def raise_report_error(*args, **kwargs):
         raise RuntimeError("report renderer unavailable")
 
-    monkeypatch.setattr(backtest, "_build_report_pdf", raise_report_error)
+    monkeypatch.setattr(backtest_reports, "_build_report_pdf", raise_report_error)
 
-    response = asyncio.run(backtest.generate_report_base64(_report_request()))
+    response = asyncio.run(backtest_reports.generate_report_base64(_report_request()))
 
     assert response == {"success": False, "error": "report renderer unavailable"}
 
@@ -210,9 +206,9 @@ def test_report_endpoints_reraise_http_exception(endpoint_name, monkeypatch):
     def raise_http_exception(*args, **kwargs):
         raise HTTPException(status_code=418, detail="report already failed")
 
-    monkeypatch.setattr(backtest, "_build_report_pdf", raise_http_exception)
+    monkeypatch.setattr(backtest_reports, "_build_report_pdf", raise_http_exception)
 
-    endpoint = getattr(backtest, endpoint_name)
+    endpoint = getattr(backtest_reports, endpoint_name)
 
     with pytest.raises(HTTPException) as exc_info:
         asyncio.run(endpoint(_report_request()))
@@ -239,17 +235,17 @@ def test_backtest_history_report_endpoints_do_not_swallow_programmer_errors(
 
     if endpoint_name in {"get_backtest_history", "get_backtest_stats"}:
         monkeypatch.setattr(
-            backtest.backtest_history,
+            backtest_history.backtest_history,
             "get_statistics",
             raise_programmer_error,
         )
-        coroutine = getattr(backtest, endpoint_name)()
+        coroutine = getattr(backtest_history, endpoint_name)()
     elif endpoint_name == "save_advanced_history_record":
-        monkeypatch.setattr(backtest.backtest_history, "save", raise_programmer_error)
-        coroutine = backtest.save_advanced_history_record(_advanced_history_request())
+        monkeypatch.setattr(backtest_history.backtest_history, "save", raise_programmer_error)
+        coroutine = backtest_history.save_advanced_history_record(_advanced_history_request())
     else:
-        monkeypatch.setattr(backtest, "_build_report_pdf", raise_programmer_error)
-        coroutine = getattr(backtest, endpoint_name)(_report_request())
+        monkeypatch.setattr(backtest_reports, "_build_report_pdf", raise_programmer_error)
+        coroutine = getattr(backtest_reports, endpoint_name)(_report_request())
 
     with pytest.raises(AttributeError, match=endpoint_name):
         asyncio.run(coroutine)
