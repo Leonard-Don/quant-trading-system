@@ -88,7 +88,8 @@ def test_data_manager_emits_normalized_ohlcv(patched_data_manager):
     assert df.index.is_monotonic_increasing
 
 
-def test_replay_checks_market_data_and_reuses_execution_settings(monkeypatch, tmp_path):
+@pytest.mark.parametrize("symbol", ["TEST", "600000.SS"])
+def test_replay_checks_market_data_and_reuses_execution_settings(monkeypatch, tmp_path, symbol):
     from fastapi import HTTPException
 
     from backend.app.api.v1.endpoints import backtest
@@ -103,7 +104,7 @@ def test_replay_checks_market_data_and_reuses_execution_settings(monkeypatch, tm
 
     original = backtest.run_backtest(
         BacktestRequest(
-            symbol="TEST",
+            symbol=symbol,
             strategy="buy_and_hold",
             commission=0.004,
             execution_lag=2,
@@ -123,6 +124,15 @@ def test_replay_checks_market_data_and_reuses_execution_settings(monkeypatch, tm
     assert replay["result"]["total_return"] == pytest.approx(replay["original_total_return"])
     assert replay["result"]["execution_lag"] == 2
     assert replay["result"]["commission"] == 0.004
+    assert original.data["ashare_frictions_applied"] is (symbol == "600000.SS")
+    for field in (
+        "ashare_frictions_applied",
+        "stamp_duty_rate",
+        "transfer_fee_rate",
+        "enforce_t_plus_1",
+        "price_limit_pct",
+    ):
+        assert replay["result"][field] == original.data[field]
 
     frame.iloc[-1, frame.columns.get_loc("volume")] += 500
     assert backtest.replay_backtest_record(record_id).data["data_changed"] is True
