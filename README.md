@@ -68,7 +68,8 @@
 ```bash
 cp .env.example .env
 # 可选：填入 TUSHARE_TOKEN 后，后端会启用 Tushare 作为 A股/ETF 盘后、历史和交易日历数据源
-./scripts/start_system.sh
+python3 -m venv .venv
+./scripts/start_system.sh --install
 ```
 
 启动成功后直接访问：
@@ -76,6 +77,10 @@ cp .env.example .env
 - `http://localhost:3000` 查看策略回测
 - `http://localhost:3000?view=realtime` 查看实时行情
 - `http://localhost:3000?view=industry` 查看行业热度
+
+在「策略回测」点击「运行离线样本」，可用固定合成日线运行买入持有策略。此入口无需数据源账号、Redis 或 TimescaleDB。
+
+如果要保留某次单标的回测的原行情，运行前勾选「生成可下载的行情快照」，然后在结果的「导出报告」中下载行情快照。在对应历史记录的详情中导入该文件即可复跑，系统会核对行情指纹。行情文件保存在用户设备上，历史库只保留指纹和参数。
 
 <div align="center">
   <img src="docs/screenshots/product-tour-v2.png" alt="产品总览" />
@@ -270,7 +275,7 @@ quant-trading-system/
 | 依赖 | 最低版本 | 推荐版本 |
 |------|----------|----------|
 | Python | `3.11+` | `3.13` |
-| Node.js | `16+` | `22` |
+| Node.js | `22.12+` | `22` 最新补丁版（CI） |
 | npm | `8+` | `10+` |
 
 ### 一键启动
@@ -281,9 +286,10 @@ cd quant-trading-system
 
 # 复制并按需修改环境变量
 cp .env.example .env
+python3 -m venv .venv
 
-# 一键启动前后端
-./scripts/start_system.sh
+# 首次安装并启动前后端
+./scripts/start_system.sh --install
 
 # 后台托管启动（本地日常使用）
 ./scripts/start_system.sh --daemon --force-port-cleanup
@@ -304,7 +310,7 @@ python scripts/start_backend.py
 
 # 4. 启动前端（新终端）
 cd frontend
-npm install
+npm ci
 npm start
 ```
 
@@ -455,7 +461,7 @@ git clone https://github.com/<your-username>/quant-trading-system.git
 
 # 2. 安装依赖
 pip install -r requirements-dev.txt
-cd frontend && npm install && cd ..
+cd frontend && npm ci && cd ..
 
 # 3. 创建功能分支
 git checkout -b feature/your-feature

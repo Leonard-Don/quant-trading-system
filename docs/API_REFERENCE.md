@@ -154,6 +154,11 @@ Return normalized provider/source health without probing upstream APIs.
 
 运行交易策略回测
 
+**请求参数: **
+
+- `sample` （可选）: 无描述
+- `capture_snapshot` （可选）: 无描述
+
 **请求体: **
 
 参考模型: `BacktestRequest`
@@ -397,6 +402,10 @@ Args:
 **请求参数: **
 
 - `record_id` （必需）: 无描述
+
+**请求体: **
+
+JSON格式请求体
 
 **响应: **
 
@@ -2832,6 +2841,17 @@ surface a green/amber/red data-source dot. ``health_check`` is cached ~60s.
 - `lookback_days` (integer): 无描述
 - `trend_threshold` (number): 无描述
 
+### MarketSnapshot
+
+**字段: **
+
+- `version` (integer): 无描述
+- `unit` (string): 无描述
+- `timezone` (unknown): 无描述
+- `index_name` (unknown): 无描述
+- `dates` (array): 无描述
+- `columns` (array): 无描述
+
 ### MonteCarloBacktestRequest
 
 **字段: **
@@ -3091,6 +3111,14 @@ surface a green/amber/red data-source dot. ``health_check`` is cached ~60s.
 - `baseline_strategy` (unknown): 无描述
 - `bootstrap_samples` (integer): 无描述
 - `seed` (unknown): 无描述
+
+### SnapshotColumn
+
+**字段: **
+
+- `name` (string): 无描述
+- `dtype` (string): 无描述
+- `values` (array): 无描述
 
 ### StockResponse
 

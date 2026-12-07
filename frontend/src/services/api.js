@@ -300,8 +300,13 @@ export const getMarketData = async (params) => {
   return response.data;
 };
 
-export const runBacktest = async (params) => {
-  const response = await api.post('/backtest/', params);
+export const runBacktest = async ({ sample, captureSnapshot, ...params }) => {
+  const response = await api.post('/backtest/', params, {
+    params: {
+      sample: sample || undefined,
+      capture_snapshot: captureSnapshot || undefined,
+    },
+  });
   return response.data;
 };
 
@@ -345,8 +350,8 @@ export const getBacktestRecord = async (recordId) => {
   return response.data;
 };
 
-export const replayBacktestRecord = async (recordId) => {
-  const response = await api.post(`/backtest/history/${recordId}/replay`);
+export const replayBacktestRecord = async (recordId, snapshot) => {
+  const response = await api.post(`/backtest/history/${recordId}/replay`, snapshot);
   return response.data;
 };
 

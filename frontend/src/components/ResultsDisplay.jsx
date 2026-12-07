@@ -528,11 +528,13 @@ const ResultsDisplay = ({ results, isRefreshing = false, onOpenHistoryRecord, on
   const exportToPDF = async () => {
     try {
       message.loading({ content: '正在生成PDF报告...', key: 'pdf_export' });
+      const reportData = { ...normalizedResults };
+      delete reportData.market_snapshot;
 
       const response = await downloadBacktestReport({
         symbol: normalizedResults.symbol || 'UNKNOWN',
         strategy: normalizedResults.strategy || 'unknown',
-        backtest_result: normalizedResults,
+        backtest_result: reportData,
         parameters: normalizedResults.parameters,
         start_date: normalizedResults.start_date,
         end_date: normalizedResults.end_date,
@@ -581,6 +583,23 @@ const ResultsDisplay = ({ results, isRefreshing = false, onOpenHistoryRecord, on
       onClick: exportToCSV,
     },
   ];
+  if (normalizedResults.market_snapshot) {
+    exportMenuItems.push({
+      key: 'market-snapshot',
+      label: '行情快照 (.json)',
+      onClick: () => {
+        const file = new Blob([JSON.stringify(normalizedResults.market_snapshot)], {
+          type: 'application/json',
+        });
+        const url = URL.createObjectURL(file);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `backtest-market-${normalizedResults.history_record_id ?? 'snapshot'}.json`;
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 0);
+      },
+    });
+  }
 
 
 
@@ -1079,6 +1098,12 @@ const ResultsDisplay = ({ results, isRefreshing = false, onOpenHistoryRecord, on
           </Space>
         }
       >
+        {normalizedResults.replay_inputs?.data?.source === 'synthetic_demo' && (
+          <Alert type="info" showIcon title="离线合成样本" description="以下收益和成交来自固定生成的演示行情。" />
+        )}
+        {normalizedResults.market_snapshot_error && (
+          <Alert type="warning" showIcon title={normalizedResults.market_snapshot_error} />
+        )}
         <div className="summary-strip summary-strip--compact results-summary-strip">
           {resultSummaryItems.map((item) => (
             <div key={item.label} className="summary-strip__item">
