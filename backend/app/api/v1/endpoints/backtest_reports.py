@@ -48,6 +48,7 @@ def _build_report_pdf(request: ReportRequest) -> tuple[bytes, str]:
             initial_capital=request.initial_capital,
             commission=request.commission,
             slippage=request.slippage,
+            record_inputs=True,
         )
     else:
         backtest_result = ensure_json_serializable(normalize_backtest_results(backtest_result))
