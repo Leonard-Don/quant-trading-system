@@ -986,7 +986,8 @@ def replay_backtest_record(record_id: str):
     record = backtest_history.get_by_id(record_id)
     if not record:
         raise HTTPException(status_code=404, detail="Record not found")
-    inputs = (record.get("result") or {}).get("replay_inputs")
+    original_result = record.get("result") or {}
+    inputs = original_result.get("replay_inputs")
     if not inputs:
         raise HTTPException(status_code=409, detail="该历史记录未保存复跑所需的输入")
 
@@ -1000,6 +1001,9 @@ def replay_backtest_record(record_id: str):
     results, _ = run_backtest_pipeline(
         strategy_name=request.strategy, data=data, **arguments, **inputs["frictions"]
     )
+    # Replay pins the saved rates and disables resolving today's market profile.
+    if "ashare_frictions_applied" in original_result:
+        results["ashare_frictions_applied"] = original_result["ashare_frictions_applied"]
     return BacktestResponse(
         success=True,
         data={
