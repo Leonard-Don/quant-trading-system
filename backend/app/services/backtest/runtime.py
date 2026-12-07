@@ -26,6 +26,7 @@ from src.analytics.dashboard import PerformanceAnalyzer
 from src.backtest.backtester import Backtester, ashare_cost_profile
 from src.backtest.batch_backtester import BatchBacktester
 from src.backtest.impact_model import normalize_market_impact_model
+from src.backtest.provenance import market_coverage
 from src.strategy.advanced_strategies import (
     ATRTrailingStop,
     MACDStrategy,
@@ -491,6 +492,7 @@ def run_backtest_pipeline(
             },
             "data": data_info,
         }
+        results["market_coverage"] = market_coverage(results)
     results = normalize_backtest_results(results)
     results = ensure_json_serializable(results)
     if snapshot is not None:
