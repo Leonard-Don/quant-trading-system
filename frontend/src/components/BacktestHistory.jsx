@@ -19,7 +19,7 @@ import {
     downloadBacktestReport,
 } from '../services/api';
 import { formatCurrency, formatPercentage, getValueColor } from '../utils/formatting';
-import { normalizeBacktestResult } from '../utils/backtest';
+import { BACKTEST_SAMPLE_SOURCE, formatBacktestSource, normalizeBacktestResult } from '../utils/backtest';
 import { useSafeMessageApi } from '../utils/messageApi';
 import { getStrategyName, getStrategyParameterLabel, STRATEGY_NAMES } from '../constants/strategies';
 import { useAppUrlState } from '../hooks/useAppUrlState';
@@ -324,22 +324,15 @@ const BacktestHistory = ({ highlightRecordId = '' }) => {
 
     const summaryItems = useMemo(() => {
         const totalRecords = historyStats?.total_records ?? normalizedHistory.length;
-        const averageReturn = historyStats?.avg_return ?? (
-            normalizedHistory.length
-                ? normalizedHistory.reduce((sum, record) => sum + Number(record.metrics?.total_return || 0), 0) / normalizedHistory.length
-                : 0
-        );
-        const uniqueStrategies = historyStats?.strategy_count ?? (
-            historyStats?.strategies
-                ? Object.keys(historyStats.strategies).length
-                : new Set(normalizedHistory.map((record) => record.strategy)).size
-        );
+        const averageReturn = historyStats?.research_records === 0 ? null : historyStats?.avg_return;
+        const uniqueStrategies = historyStats?.strategy_count;
         const mostRecent = historyStats?.latest_record_at || normalizedHistory[0]?.timestamp;
 
         return [
             { label: '历史记录', value: `${totalRecords} 条` },
-            { label: '平均收益', value: formatPercentage(averageReturn) },
-            { label: '策略覆盖', value: `${uniqueStrategies} 种` },
+            { label: '离线合成样本', value: historyStats ? `${historyStats.sample_records ?? 0} 条` : '—' },
+            { label: '研究平均收益', value: averageReturn == null ? '—' : formatPercentage(averageReturn) },
+            { label: '研究策略覆盖', value: uniqueStrategies == null ? '—' : `${uniqueStrategies} 种` },
             {
                 label: '最近更新',
                 value: mostRecent
@@ -518,6 +511,14 @@ const BacktestHistory = ({ highlightRecordId = '' }) => {
             key: 'symbol',
             width: 100,
             render: (text) => <Tag color="blue">{text}</Tag>
+        },
+        {
+            title: '行情来源',
+            dataIndex: 'data_source',
+            key: 'data_source',
+            render: (source) => source === BACKTEST_SAMPLE_SOURCE
+                ? <Tag color="gold">{formatBacktestSource(source)}</Tag>
+                : formatBacktestSource(source),
         },
         {
             title: '策略',
@@ -862,7 +863,7 @@ const BacktestHistory = ({ highlightRecordId = '' }) => {
                 <div className="workspace-section__header">
                     <div>
                         <div className="workspace-section__title">历史记录与复盘</div>
-                        <div className="workspace-section__description">把历史回测、报告下载和详情查看收敛到同一条工作流里，方便回顾实验结果。</div>
+                        <div className="workspace-section__description">可查看详情、复跑和下载报告。离线合成样本单独计数，不计入研究收益和策略覆盖。</div>
                     </div>
                     <Button
                         icon={<ReloadOutlined />}
@@ -1083,7 +1084,7 @@ const BacktestHistory = ({ highlightRecordId = '' }) => {
                                 <Descriptions.Item label="策略">{getRecordStrategyLabel(selectedRecord)}</Descriptions.Item>
                                 <Descriptions.Item label="股票">
                                     {selectedRecord.symbol}
-                                    {selectedRecord.result?.replay_inputs?.data?.source === 'synthetic_demo' && ' · 离线合成样本'}
+                                    {selectedRecord.record_type === 'backtest' && ` · 行情来源 ${formatBacktestSource(selectedRecord.data_source ?? selectedRecord.result?.replay_inputs?.data?.source)}`}
                                 </Descriptions.Item>
                                 <Descriptions.Item label="开始日期">{selectedRecord.start_date}</Descriptions.Item>
                                 <Descriptions.Item label="结束日期">{selectedRecord.end_date}</Descriptions.Item>

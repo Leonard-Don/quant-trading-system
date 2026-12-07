@@ -6,7 +6,8 @@ import numpy as np
 import pandas as pd
 from pydantic import BaseModel, Field, StringConstraints
 
-SAMPLE_SOURCE = "synthetic_demo"
+from src.backtest.provenance import SAMPLE_SOURCE
+
 MAX_BARS = 25_000
 MAX_COLUMNS = 32
 _Cell = Annotated[str, StringConstraints(max_length=100)]

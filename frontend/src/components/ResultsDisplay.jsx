@@ -35,7 +35,7 @@ import { getStrategyDetails, getStrategyName } from '../constants/strategies';
 import { formatCurrency, formatPercentage, getValueColor } from '../utils/formatting';
 import { getCurrencyCode } from '../utils/strategyDefaults';
 import { buildXlsx, XLSX_MIME_TYPE } from '../utils/xlsx';
-import { normalizeBacktestResult } from '../utils/backtest';
+import { BACKTEST_SAMPLE_SOURCE, formatBacktestSource, normalizeBacktestResult } from '../utils/backtest';
 import { buildBacktestActionPosture, buildSignalExplanation } from '../utils/backtestResearch';
 import { buildMarketRegimeInsight } from '../utils/advancedBacktestLab';
 import {
@@ -98,6 +98,8 @@ const ResultsDisplay = ({ results, isRefreshing = false, onOpenHistoryRecord, on
   const [snapshotNote, setSnapshotNote] = useState('');
   const [researchSnapshots, setResearchSnapshots] = useState(() => loadBacktestResearchSnapshots());
   const normalizedResults = useMemo(() => normalizeBacktestResult(results), [results]);
+  const source = normalizedResults.replay_inputs?.data?.source;
+  const sourceLabel = formatBacktestSource(source);
   const strategyDetails = useMemo(
     () => getStrategyDetails(normalizedResults.strategy),
     [normalizedResults.strategy]
@@ -414,6 +416,7 @@ const ResultsDisplay = ({ results, isRefreshing = false, onOpenHistoryRecord, on
     const text = `
 回测结果摘要
 ====================
+行情来源: ${sourceLabel}
 总收益率: ${formatPercentage(normalizedResults.total_return)}
 年化收益率: ${formatPercentage(normalizedResults.annualized_return)}
 夏普比率: ${normalizedResults.sharpe_ratio?.toFixed(2) || '不适用'}
@@ -443,6 +446,7 @@ const ResultsDisplay = ({ results, isRefreshing = false, onOpenHistoryRecord, on
       // 构建汇总数据
       let csvContent = '回测结果汇总\n';
       csvContent += '指标,数值\n';
+      csvContent += `行情来源,"${sourceLabel.replaceAll('"', '""')}"\n`;
       csvContent += `总收益率,${(normalizedResults.total_return * 100).toFixed(2)}%\n`;
       csvContent += `年化收益率,${(normalizedResults.annualized_return * 100).toFixed(2)}%\n`;
       csvContent += `夏普比率,${normalizedResults.sharpe_ratio?.toFixed(2) || '不适用'}\n`;
@@ -482,6 +486,7 @@ const ResultsDisplay = ({ results, isRefreshing = false, onOpenHistoryRecord, on
         ['回测结果报告'],
         ['生成时间', new Date().toLocaleString()],
         ['标的', normalizedResults.symbol || ''],
+        ['行情来源', sourceLabel],
         ['币种', currencyCode],
         [],
         ['指标', '数值'],
@@ -1098,7 +1103,7 @@ const ResultsDisplay = ({ results, isRefreshing = false, onOpenHistoryRecord, on
           </Space>
         }
       >
-        {normalizedResults.replay_inputs?.data?.source === 'synthetic_demo' && (
+        {source === BACKTEST_SAMPLE_SOURCE && (
           <Alert type="info" showIcon title="离线合成样本" description="以下收益和成交来自固定生成的演示行情。" />
         )}
         {normalizedResults.market_snapshot_error && (

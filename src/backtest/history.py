@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, Optional
 from uuid import uuid4
 
+from src.backtest.provenance import SAMPLE_SOURCE
 from src.utils.config import PROJECT_ROOT
 from src.utils.data_validation import ensure_json_serializable, normalize_backtest_results
 
@@ -131,6 +132,7 @@ class BacktestHistory:
                 "start_date": record.get("start_date", ""),
                 "end_date": record.get("end_date", ""),
                 "metrics": record.get("metrics", {}),
+                "data_source": record.get("data_source"),
                 "summary_only": True,
             }
         )
@@ -210,7 +212,9 @@ class BacktestHistory:
             """
             SELECT id, timestamp, record_type, title, code_version, strategy_version,
                    symbol, strategy, start_date, end_date, parameters_json, metrics_json,
-                   CASE WHEN :include_result THEN result_json END
+                   CASE WHEN :include_result THEN result_json END,
+                   CASE WHEN json_valid(result_json)
+                        THEN json_extract(result_json, '$.replay_inputs.data.source') END
             FROM backtest_history
             WHERE :record_id IS NULL OR id = :record_id
             ORDER BY timestamp DESC, rowid DESC
@@ -235,6 +239,7 @@ class BacktestHistory:
                     "parameters": json.loads(row[10]) if row[10] else {},
                     "metrics": json.loads(row[11]) if row[11] else {},
                     "result": json.loads(row[12]) if row[12] else {},
+                    "data_source": row[13],
                 }
             )
 
@@ -461,23 +466,13 @@ class BacktestHistory:
             symbol=symbol, strategy=strategy, record_type=record_type, include_result=False
         )
 
-        if not filtered_history:
-            return {
-                "total_records": 0,
-                "strategies": {},
-                "symbols": {},
-                "record_types": {},
-                "avg_return": 0,
-                "strategy_count": 0,
-                "latest_record_at": None,
-            }
-
+        research = [record for record in filtered_history if record["data_source"] != SAMPLE_SOURCE]
         strategies = {}
         symbols = {}
         record_types = {}
         total_return = 0
 
-        for record in filtered_history:
+        for record in research:
             strategy = record.get("strategy", "Unknown")
             symbol = record.get("symbol", "Unknown")
             record_type = record.get("record_type", "backtest")
@@ -489,10 +484,12 @@ class BacktestHistory:
 
         return {
             "total_records": len(filtered_history),
+            "sample_records": len(filtered_history) - len(research),
+            "research_records": len(research),
             "strategies": strategies,
             "symbols": symbols,
             "record_types": record_types,
-            "avg_return": total_return / len(filtered_history) if filtered_history else 0,
+            "avg_return": total_return / len(research) if research else 0,
             "strategy_count": len(strategies),
             "latest_record_at": filtered_history[0].get("timestamp") if filtered_history else None,
             "most_tested_symbol": max(symbols, key=symbols.get) if symbols else None,

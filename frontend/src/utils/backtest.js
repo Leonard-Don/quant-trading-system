@@ -1,3 +1,10 @@
+export const BACKTEST_SAMPLE_SOURCE = 'synthetic_demo';
+
+export function formatBacktestSource(source) {
+  if (source === BACKTEST_SAMPLE_SOURCE) return '离线合成样本';
+  return source && source !== 'unknown' ? source : '未记录';
+}
+
 const BACKTEST_METRIC_FIELDS = [
   'initial_capital',
   'final_value',
