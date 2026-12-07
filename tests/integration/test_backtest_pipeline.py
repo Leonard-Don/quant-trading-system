@@ -92,7 +92,7 @@ def test_data_manager_emits_normalized_ohlcv(patched_data_manager):
 def test_replay_checks_market_data_and_reuses_execution_settings(monkeypatch, tmp_path, symbol):
     from fastapi import HTTPException
 
-    from backend.app.api.v1.endpoints import backtest
+    from backend.app.api.v1.endpoints import backtest, backtest_history
     from backend.app.schemas.backtest import BacktestRequest
     from src.backtest.history import BacktestHistory
 
@@ -100,6 +100,7 @@ def test_replay_checks_market_data_and_reuses_execution_settings(monkeypatch, tm
     frame.attrs["source"] = "offline_fixture"
     history = BacktestHistory(tmp_path)
     monkeypatch.setattr(backtest, "backtest_history", history)
+    monkeypatch.setattr(backtest_history, "backtest_history", history)
     monkeypatch.setattr(backtest.data_manager, "get_historical_data", lambda **_: frame.copy())
 
     original = backtest.run_backtest(
@@ -119,7 +120,7 @@ def test_replay_checks_market_data_and_reuses_execution_settings(monkeypatch, tm
     assert saved["request"]["end_date"]
     assert saved["data"]["source"] == "offline_fixture"
 
-    replay = backtest.replay_backtest_record(record_id).data
+    replay = backtest_history.replay_backtest_record(record_id).data
     assert replay["data_changed"] is False
     assert replay["result"]["total_return"] == pytest.approx(replay["original_total_return"])
     assert replay["result"]["execution_lag"] == 2
@@ -135,12 +136,12 @@ def test_replay_checks_market_data_and_reuses_execution_settings(monkeypatch, tm
         assert replay["result"][field] == original.data[field]
 
     frame.iloc[-1, frame.columns.get_loc("volume")] += 500
-    assert backtest.replay_backtest_record(record_id).data["data_changed"] is True
+    assert backtest_history.replay_backtest_record(record_id).data["data_changed"] is True
     assert len(history.get_history()) == 1
 
     legacy_id = history.save({"symbol": "TEST"})
     with pytest.raises(HTTPException) as error:
-        backtest.replay_backtest_record(legacy_id)
+        backtest_history.replay_backtest_record(legacy_id)
     assert error.value.status_code == 409
 
 
@@ -148,7 +149,7 @@ def test_portable_snapshot_replays_original_fills_and_equity(monkeypatch, tmp_pa
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
-    from backend.app.api.v1.endpoints import backtest
+    from backend.app.api.v1.endpoints import backtest, backtest_history
     from src.backtest.history import BacktestHistory
 
     frame = _synthetic_ohlcv().tz_localize("America/New_York")
@@ -156,6 +157,7 @@ def test_portable_snapshot_replays_original_fills_and_equity(monkeypatch, tmp_pa
     frame.attrs.update(source="offline_fixture", price_adjustment="fixture_adjusted")
     history = BacktestHistory(tmp_path)
     monkeypatch.setattr(backtest, "backtest_history", history)
+    monkeypatch.setattr(backtest_history, "backtest_history", history)
     monkeypatch.setattr(backtest.data_manager, "get_historical_data", lambda **_: frame.copy())
     app = FastAPI()
     app.include_router(backtest.router, prefix="/backtest")

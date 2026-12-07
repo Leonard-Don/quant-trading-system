@@ -1,84 +1,35 @@
 from __future__ import annotations
 
-import ast
+from functools import cache
 from pathlib import Path
 from typing import Any
 
+from fastapi import FastAPI
+
+from backend.app.api.v1.api import api_router
 from backend.app.api.v1.route_surface_registry import ROUTE_SURFACE_REGISTRY
 
 ROOT = Path(__file__).resolve().parents[2]
-API_MODULE = ROOT / "backend/app/api/v1/api.py"
-ENDPOINTS_DIR = ROOT / "backend/app/api/v1/endpoints"
 FRONTEND_SRC = ROOT / "frontend/src"
 
 HTTP_METHODS = {"get", "post", "put", "delete", "patch"}
 ALLOWED_STATUSES = {"frontend_entry", "deprecated_compat", "api_only", "internal_support"}
 
 
-def _literal(node: ast.AST, default: Any = None) -> Any:
-    try:
-        return ast.literal_eval(node)
-    except Exception:
-        return default
-
-
-def _router_prefixes() -> dict[str, str]:
-    tree = ast.parse(API_MODULE.read_text(encoding="utf-8"))
-    prefixes: dict[str, str] = {}
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.Call):
-            continue
-        if not isinstance(node.func, ast.Attribute) or node.func.attr != "include_router":
-            continue
-        if not node.args:
-            continue
-        first_arg = node.args[0]
-        if not (isinstance(first_arg, ast.Attribute) and first_arg.attr == "router"):
-            continue
-        if not isinstance(first_arg.value, ast.Name):
-            continue
-        module_name = first_arg.value.id
-        prefix = ""
-        for keyword in node.keywords:
-            if keyword.arg == "prefix":
-                prefix = str(_literal(keyword.value, ""))
-        prefixes[module_name] = prefix
-    return prefixes
-
-
+@cache
 def _routes() -> list[dict[str, Any]]:
-    prefixes = _router_prefixes()
-    routes: list[dict[str, Any]] = []
-    for endpoint in sorted(ENDPOINTS_DIR.glob("*.py")):
-        module_name = endpoint.stem
-        if module_name == "__init__":
-            continue
-        tree = ast.parse(endpoint.read_text(encoding="utf-8"))
-        for node in ast.walk(tree):
-            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                continue
-            for decorator in node.decorator_list:
-                if not isinstance(decorator, ast.Call):
-                    continue
-                if not isinstance(decorator.func, ast.Attribute):
-                    continue
-                method = decorator.func.attr.lower()
-                if method not in HTTP_METHODS:
-                    continue
-                path = str(_literal(decorator.args[0], "")) if decorator.args else ""
-                deprecated = False
-                for keyword in decorator.keywords:
-                    if keyword.arg == "deprecated":
-                        deprecated = bool(_literal(keyword.value, False))
-                full_path = f"{prefixes.get(module_name, '')}{path}".replace("//", "/")
-                routes.append(
-                    {
-                        "key": f"{method.upper()} {full_path}",
-                        "path": full_path,
-                        "deprecated": deprecated,
-                    }
-                )
-    return routes
+    app = FastAPI()
+    app.include_router(api_router)
+    return [
+        {
+            "key": f"{method.upper()} {path}",
+            "path": path,
+            "deprecated": operation.get("deprecated", False),
+        }
+        for path, methods in app.openapi()["paths"].items()
+        for method, operation in methods.items()
+        if method in HTTP_METHODS
+    ]
 
 
 def _frontend_text() -> str:
@@ -86,7 +37,9 @@ def _frontend_text() -> str:
     for path in FRONTEND_SRC.rglob("*"):
         if path.suffix not in {".js", ".jsx", ".ts", ".tsx"}:
             continue
-        if "__tests__" in path.parts or path.name.endswith((".test.js", ".test.jsx", ".spec.js", ".spec.jsx")):
+        if "__tests__" in path.parts or path.name.endswith(
+            (".test.js", ".test.jsx", ".spec.js", ".spec.jsx")
+        ):
             continue
         chunks.append(path.read_text(encoding="utf-8", errors="ignore"))
     return "\n".join(chunks)
@@ -102,9 +55,7 @@ def _route_has_frontend_entry(route: dict[str, Any], frontend_text: str) -> bool
 def test_public_backend_routes_without_frontend_entry_are_classified():
     frontend_text = _frontend_text()
     orphan_route_keys = {
-        route["key"]
-        for route in _routes()
-        if not _route_has_frontend_entry(route, frontend_text)
+        route["key"] for route in _routes() if not _route_has_frontend_entry(route, frontend_text)
     }
 
     assert orphan_route_keys <= set(ROUTE_SURFACE_REGISTRY)

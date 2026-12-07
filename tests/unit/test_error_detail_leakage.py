@@ -9,6 +9,7 @@ After the fix each such endpoint must:
   1. Return HTTP 500 with a generic client-safe message.
   2. NOT include the raw exception text in the response body.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -18,7 +19,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from backend.app.api.v1.endpoints import analysis, backtest
+from backend.app.api.v1.endpoints import analysis, backtest_reports
 from backend.app.core.error_handler import register_exception_handlers
 from src.utils.cache import cache_manager
 
@@ -81,9 +82,7 @@ def test_fundamental_analysis_does_not_leak_exception_detail(monkeypatch):
     monkeypatch.setattr(
         analysis.fundamental_analyzer,
         "analyze",
-        lambda symbol: (_ for _ in ()).throw(
-            RuntimeError(f"internal: {_RAW_EXCEPTION_FRAGMENT}")
-        ),
+        lambda symbol: (_ for _ in ()).throw(RuntimeError(f"internal: {_RAW_EXCEPTION_FRAGMENT}")),
     )
     client = _client_for_analysis()
 
@@ -101,9 +100,7 @@ def test_pattern_recognition_does_not_leak_exception_detail(monkeypatch):
     monkeypatch.setattr(
         analysis.pattern_recognizer,
         "recognize_patterns",
-        lambda data: (_ for _ in ()).throw(
-            RuntimeError(f"internal: {_RAW_EXCEPTION_FRAGMENT}")
-        ),
+        lambda data: (_ for _ in ()).throw(RuntimeError(f"internal: {_RAW_EXCEPTION_FRAGMENT}")),
     )
     client = _client_for_analysis()
 
@@ -228,9 +225,7 @@ def test_technical_indicators_does_not_leak_exception_detail(monkeypatch):
     monkeypatch.setattr(
         analysis,
         "calculate_rsi",
-        lambda data: (_ for _ in ()).throw(
-            RuntimeError(f"internal: {_RAW_EXCEPTION_FRAGMENT}")
-        ),
+        lambda data: (_ for _ in ()).throw(RuntimeError(f"internal: {_RAW_EXCEPTION_FRAGMENT}")),
     )
     client = _client_for_analysis()
 
@@ -264,9 +259,7 @@ def test_industry_comparison_does_not_leak_exception_detail(monkeypatch):
     monkeypatch.setattr(
         analysis.fundamental_analyzer,
         "analyze",
-        lambda symbol: (_ for _ in ()).throw(
-            RuntimeError(f"internal: {_RAW_EXCEPTION_FRAGMENT}")
-        ),
+        lambda symbol: (_ for _ in ()).throw(RuntimeError(f"internal: {_RAW_EXCEPTION_FRAGMENT}")),
     )
     client = _client_for_analysis()
 
@@ -296,7 +289,7 @@ def test_risk_metrics_does_not_leak_exception_detail(monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# backtest.py:1036 — generate_report
+# backtest_reports.py — generate_report
 # ---------------------------------------------------------------------------
 
 
@@ -306,12 +299,16 @@ def test_generate_report_does_not_leak_exception_detail(monkeypatch):
     def _raise_report_error(*args, **kwargs):
         raise RuntimeError(f"internal: {_RAW_EXCEPTION_FRAGMENT}")
 
-    monkeypatch.setattr(backtest, "_build_report_pdf", _raise_report_error)
+    monkeypatch.setattr(backtest_reports, "_build_report_pdf", _raise_report_error)
 
     from fastapi import HTTPException as _HTTPException
 
     with pytest.raises(_HTTPException) as exc_info:
-        asyncio.run(backtest.generate_report(backtest.ReportRequest(symbol="AAPL", strategy="buy_and_hold")))
+        asyncio.run(
+            backtest_reports.generate_report(
+                backtest_reports.ReportRequest(symbol="AAPL", strategy="buy_and_hold")
+            )
+        )
 
     assert exc_info.value.status_code == 500
     assert _RAW_EXCEPTION_FRAGMENT not in str(exc_info.value.detail)
