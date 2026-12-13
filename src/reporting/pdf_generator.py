@@ -9,10 +9,25 @@ import logging
 from datetime import datetime
 from typing import Any
 
-from src.backtest.provenance import market_source_label
+from src.backtest.provenance import market_coverage, market_source_label
 from src.utils.data_validation import normalize_backtest_results
 
 logger = logging.getLogger(__name__)
+
+
+def _coverage_rows(result: dict[str, Any]) -> list[list[str]]:
+    coverage = market_coverage(result)
+    if not coverage:
+        return []
+    rows = [
+        ["实际行情区间", f"{coverage['first_date']} ~ {coverage['last_date']}"],
+        ["行情条数", str(coverage["rows"])],
+        ["复权口径", coverage["adjustment"] if coverage["adjustment"] != "unknown" else "未记录"],
+    ]
+    if coverage["has_edge_gap"]:
+        rows.append(["覆盖提示", "实际行情日期短于请求区间，边界可能遇到非交易日"])
+    return rows
+
 
 # 尝试导入 PDF 库
 try:
@@ -162,11 +177,12 @@ class PDFGenerator:
                 ["股票代码", symbol],
                 ["交易策略", strategy],
                 [
-                    "回测周期",
+                    "请求区间",
                     f"{backtest_result.get('start_date', 'N/A')} ~ {backtest_result.get('end_date', 'N/A')}",
                 ],
                 ["行情来源", market_source_label(backtest_result)],
             ]
+            info_data.extend(_coverage_rows(backtest_result))
             if parameters:
                 for key, value in parameters.items():
                     info_data.append([key, str(value)])
@@ -322,6 +338,9 @@ class PDFGenerator:
     def _generate_fallback_report(self, backtest_result: dict, symbol: str, strategy: str) -> bytes:
         """生成简单文本报告作为后备"""
         metrics = self._resolve_metrics(backtest_result)
+        coverage_text = "\n".join(
+            f"{label}: {value}" for label, value in _coverage_rows(backtest_result)
+        )
 
         report = f"""
 ========================================
@@ -333,7 +352,9 @@ class PDFGenerator:
 --------
 股票代码: {symbol}
 交易策略: {strategy}
+请求区间: {backtest_result.get("start_date") or "未记录"} ~ {backtest_result.get("end_date") or "未记录"}
 行情来源: {market_source_label(backtest_result)}
+{coverage_text}
 
 核心指标
 --------

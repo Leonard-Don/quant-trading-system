@@ -1,14 +1,19 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom';
 
 import ResultsDisplay from '../components/ResultsDisplay';
 import BacktestHistory from '../components/BacktestHistory';
+import useAdvancedBacktestLab from '../hooks/useAdvancedBacktestLab';
+import dayjs from '../utils/dayjs';
 import {
   getBacktestHistory,
   getBacktestHistoryStats,
   getBacktestRecord,
   downloadBacktestReport,
+  runBatchBacktest,
   runMarketRegimeBacktest,
+  runWalkForwardBacktest,
+  saveAdvancedHistoryRecord,
 } from '../services/api';
 
 vi.mock('../services/api', () => ({
@@ -17,7 +22,10 @@ vi.mock('../services/api', () => ({
   getBacktestRecord: jest.fn(),
   deleteBacktestRecord: jest.fn(),
   downloadBacktestReport: jest.fn(),
+  runBatchBacktest: jest.fn(),
   runMarketRegimeBacktest: jest.fn(),
+  runWalkForwardBacktest: jest.fn(),
+  saveAdvancedHistoryRecord: jest.fn(),
 }));
 
 vi.mock('../components/PerformanceChart', () => ({ default: () => <div>PerformanceChart</div> }));
@@ -362,7 +370,8 @@ describe('BacktestHistory', () => {
 
     expect(screen.getByText('AAPL')).toBeInTheDocument();
     expect(screen.queryByText('TSLA')).not.toBeInTheDocument();
-    expect(screen.getByText('12.00%')).toBeInTheDocument();
+    expect(screen.getAllByText('1 条').length).toBeGreaterThan(0);
+    expect(screen.queryByText('该类型记录的平均收益')).not.toBeInTheDocument();
     expect(screen.queryByText('99.00%')).not.toBeInTheDocument();
   });
 
@@ -804,4 +813,36 @@ describe('BacktestHistory', () => {
       expect(screen.queryByText('交易明细')).not.toBeInTheDocument();
     });
   });
+});
+
+test.each([
+  ['handleRunBatch', 'handleSaveBatchHistory', 'batchForm', runBatchBacktest, 'batch_backtest'],
+  ['handleRunWalkForward', 'handleSaveWalkHistory', 'walkForm', runWalkForwardBacktest, 'walk_forward'],
+])('keeps the submitted parameters for %s after editing the form', async (run, save, form, api, type) => {
+  const strategies = [{ name: 'buy_and_hold' }];
+  const { result } = renderHook(() => useAdvancedBacktestLab({ strategies }));
+  const runResult = { summary: {}, aggregate_metrics: {} };
+  api.mockResolvedValueOnce({ success: true, data: runResult });
+  saveAdvancedHistoryRecord.mockResolvedValueOnce({ success: true });
+  await act(() => result.current[run]({
+    symbol: 'aapl',
+    strategies: ['buy_and_hold'],
+    strategy: 'buy_and_hold',
+    dateRange: [dayjs('2020-01-01'), dayjs('2024-12-31')],
+    commission: 0.1,
+    train_period: 250,
+  }));
+  act(() => {
+    result.current[form].setFieldsValue({ symbol: 'MSFT', train_period: 100 });
+    result.current.setWalkParams({ changed: true });
+  });
+  await act(() => result.current[save]());
+  expect(saveAdvancedHistoryRecord).toHaveBeenCalledWith(expect.objectContaining({
+    record_type: type,
+    symbol: 'AAPL',
+    start_date: '2020-01-01',
+    end_date: '2024-12-31',
+    parameters: api.mock.calls[0][0],
+    result: runResult,
+  }));
 });

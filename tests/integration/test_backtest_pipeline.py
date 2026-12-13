@@ -164,11 +164,28 @@ def test_portable_snapshot_replays_original_fills_and_equity(monkeypatch, tmp_pa
     client = TestClient(app)
     response = client.post(
         "/backtest/?capture_snapshot=true",
-        json={"symbol": "600000.SS", "strategy": "buy_and_hold", "execution_lag": 2},
+        json={
+            "symbol": "600000.SS",
+            "strategy": "buy_and_hold",
+            "execution_lag": 2,
+            "start_date": "2020-01-01",
+            "end_date": "2025-12-31",
+        },
     )
     assert response.json()["success"], response.text
     original = response.json()["data"]
     record_id = original["history_record_id"]
+    coverage = {
+        "first_date": frame.index[0].date().isoformat(),
+        "last_date": frame.index[-1].date().isoformat(),
+        "rows": len(frame),
+        "adjustment": "fixture_adjusted",
+        "has_edge_gap": True,
+    }
+    assert original["market_coverage"] == coverage
+    saved = client.get(f"/backtest/history/{record_id}").json()["data"]
+    assert (saved["start_date"], saved["end_date"]) == ("2020-01-01", "2025-12-31")
+    assert saved["result"]["market_coverage"] == coverage
     assert "market_snapshot" not in history.get_by_id(record_id)["result"]
     snapshot = original["market_snapshot"]
     url = f"/backtest/history/{record_id}/replay"
@@ -183,6 +200,7 @@ def test_portable_snapshot_replays_original_fills_and_equity(monkeypatch, tmp_pa
     replay = client.post(url, json=snapshot).json()["data"]
     assert replay["replay_source"] == "snapshot"
     assert not replay["data_changed"]
+    assert replay["result"]["market_coverage"] == coverage
     assert original["trades"]
     assert replay["result"]["trades"] == original["trades"]
     assert replay["result"]["portfolio_history"] == original["portfolio_history"]
@@ -203,6 +221,10 @@ def test_portable_snapshot_replays_original_fills_and_equity(monkeypatch, tmp_pa
     stats = client.get("/backtest/history/stats").json()["data"]
     assert (stats["total_records"], stats["sample_records"], stats["research_records"]) == (2, 1, 1)
     assert stats["avg_return"] == pytest.approx(original["total_return"])
+    history.save({"record_type": "walk_forward", "metrics": {"total_return": 0.1}})
+    assert client.get("/backtest/history/stats").json()["data"]["avg_return"] is None
+    walk_stats = client.get("/backtest/history/stats?record_type=walk_forward").json()["data"]
+    assert walk_stats["avg_return"] == pytest.approx(0.1)
     assert client.get("/backtest/history/stats?symbol=DEMO").json()["data"]["research_records"] == 0
     assert (
         client.post(f"/backtest/history/{sample['history_record_id']}/replay").json()["data"][

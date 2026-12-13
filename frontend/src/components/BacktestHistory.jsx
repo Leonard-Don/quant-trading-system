@@ -19,7 +19,7 @@ import {
     downloadBacktestReport,
 } from '../services/api';
 import { formatCurrency, formatPercentage, getValueColor } from '../utils/formatting';
-import { BACKTEST_SAMPLE_SOURCE, formatBacktestSource, normalizeBacktestResult } from '../utils/backtest';
+import { BACKTEST_SAMPLE_SOURCE, formatBacktestSource, getBacktestCoverageRows, normalizeBacktestResult } from '../utils/backtest';
 import { useSafeMessageApi } from '../utils/messageApi';
 import { getStrategyName, getStrategyParameterLabel, STRATEGY_NAMES } from '../constants/strategies';
 import { useAppUrlState } from '../hooks/useAppUrlState';
@@ -64,7 +64,7 @@ const COMPARISON_FIELDS = [
     { key: 'type', label: '记录类型', display: (record) => getRecordTypeMeta(record.record_type || 'backtest').label },
     { key: 'symbol', label: '标的', display: (record) => record.symbol || '-' },
     { key: 'strategy', label: '策略', display: (record) => getRecordStrategyLabel(record) },
-    { key: 'period', label: '回测区间', display: ({ start_date, end_date }) => `${start_date || '-'} ~ ${end_date || '-'}` },
+    { key: 'period', label: '请求区间', display: ({ start_date, end_date }) => `${start_date || '-'} ~ ${end_date || '-'}` },
     { key: 'version', label: '策略版本', display: (record) => record.strategy_version || '-' },
     { key: 'total_return', label: '收益率', display: (record) => formatPercentage(record.metrics.total_return) },
     { key: 'annualized_return', label: '年化收益率', display: (record) => formatPercentage(record.metrics.annualized_return) },
@@ -249,7 +249,7 @@ const BacktestHistory = ({ highlightRecordId = '' }) => {
                     strategy: filters.strategy || undefined,
                     recordType: filters.recordType || undefined,
                 };
-                const offset = (currentPage - 1) * pageSize;
+            const offset = (currentPage - 1) * pageSize;
                 const [historyResponse, statsResponse] = await Promise.all([
                     getBacktestHistory(pageSize, queryFilters, offset, { summaryOnly: true, signal }),
                     getBacktestHistoryStats(queryFilters, { signal }).catch(() => null),
@@ -324,14 +324,18 @@ const BacktestHistory = ({ highlightRecordId = '' }) => {
 
     const summaryItems = useMemo(() => {
         const totalRecords = historyStats?.total_records ?? normalizedHistory.length;
-        const averageReturn = historyStats?.research_records === 0 ? null : historyStats?.avg_return;
+        const averageReturn = !loading && filters.recordType && historyStats?.research_records !== 0
+            ? historyStats?.avg_return : null;
         const uniqueStrategies = historyStats?.strategy_count;
         const mostRecent = historyStats?.latest_record_at || normalizedHistory[0]?.timestamp;
 
         return [
             { label: '历史记录', value: `${totalRecords} 条` },
             { label: '离线合成样本', value: historyStats ? `${historyStats.sample_records ?? 0} 条` : '—' },
-            { label: '研究平均收益', value: averageReturn == null ? '—' : formatPercentage(averageReturn) },
+            ...(filters.recordType ? [{
+                label: '该类型记录的平均收益',
+                value: averageReturn == null ? '—' : formatPercentage(averageReturn),
+            }] : []),
             { label: '研究策略覆盖', value: uniqueStrategies == null ? '—' : `${uniqueStrategies} 种` },
             {
                 label: '最近更新',
@@ -340,7 +344,7 @@ const BacktestHistory = ({ highlightRecordId = '' }) => {
                     : (lastUpdatedAt ? lastUpdatedAt.toLocaleString() : '尚未加载'),
             },
         ];
-    }, [historyStats, lastUpdatedAt, normalizedHistory]);
+    }, [filters.recordType, historyStats, lastUpdatedAt, loading, normalizedHistory]);
 
     const handleDelete = async (id) => {
         try {
@@ -699,6 +703,7 @@ const BacktestHistory = ({ highlightRecordId = '' }) => {
         : selectedRecord?.result?.results || [];
     const detailWalkWindows = selectedRecord?.result?.window_results || [];
     const selectedRecordType = selectedRecord?.record_type || 'backtest';
+    const detailCoverageRows = getBacktestCoverageRows(selectedRecord?.result);
     const batchChartData = detailBatchResults.map((record) => ({
         key: record.task_id,
         label: getStrategyName(record.strategy),
@@ -1086,8 +1091,13 @@ const BacktestHistory = ({ highlightRecordId = '' }) => {
                                     {selectedRecord.symbol}
                                     {selectedRecord.record_type === 'backtest' && ` · 行情来源 ${formatBacktestSource(selectedRecord.data_source ?? selectedRecord.result?.replay_inputs?.data?.source)}`}
                                 </Descriptions.Item>
-                                <Descriptions.Item label="开始日期">{selectedRecord.start_date}</Descriptions.Item>
-                                <Descriptions.Item label="结束日期">{selectedRecord.end_date}</Descriptions.Item>
+                                {detailCoverageRows.length ? detailCoverageRows.map(([label, value]) => (
+                                    <Descriptions.Item key={label} label={label}>{value}</Descriptions.Item>
+                                )) : (
+                                    <Descriptions.Item label="请求区间">
+                                        {selectedRecord.start_date || '—'} ~ {selectedRecord.end_date || '—'}
+                                    </Descriptions.Item>
+                                )}
                                 <Descriptions.Item label="记录时间">{new Date(selectedRecord.timestamp).toLocaleString()}</Descriptions.Item>
                             </Descriptions>
                         </div>
@@ -1103,7 +1113,12 @@ const BacktestHistory = ({ highlightRecordId = '' }) => {
                                 {Object.entries(selectedRecord.parameters || {}).length > 0 ? (
                                     Object.entries(selectedRecord.parameters || {}).map(([key, value]) => (
                                         <Descriptions.Item key={key} label={getStrategyParameterLabel(key, key)}>
-                                            {String(value)}
+                                            {value && typeof value === 'object' ? (
+                                                <details>
+                                                    <summary>查看参数</summary>
+                                                    <pre style={{ whiteSpace: 'pre-wrap' }}>{JSON.stringify(value, null, 2)}</pre>
+                                                </details>
+                                            ) : String(value)}
                                         </Descriptions.Item>
                                     ))
                                 ) : (

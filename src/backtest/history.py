@@ -489,7 +489,7 @@ class BacktestHistory:
             "strategies": strategies,
             "symbols": symbols,
             "record_types": record_types,
-            "avg_return": total_return / len(research) if research else 0,
+            "avg_return": total_return / len(research) if len(record_types) == 1 else None,
             "strategy_count": len(strategies),
             "latest_record_at": filtered_history[0].get("timestamp") if filtered_history else None,
             "most_tested_symbol": max(symbols, key=symbols.get) if symbols else None,

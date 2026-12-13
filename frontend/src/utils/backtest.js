@@ -5,6 +5,27 @@ export function formatBacktestSource(source) {
   return source && source !== 'unknown' ? source : '未记录';
 }
 
+export function getBacktestCoverageRows(result) {
+  const data = result?.replay_inputs?.data;
+  const coverage = result?.market_coverage ?? (data && {
+    first_date: data.first_bar?.slice(0, 10),
+    last_date: data.last_bar?.slice(0, 10),
+    rows: data.rows,
+    adjustment: data.adjustment,
+  });
+  if (!coverage?.first_date || !coverage?.last_date) return [];
+  const request = result?.replay_inputs?.request;
+  const start = (request?.start_date || result?.start_date)?.slice(0, 10) || '未记录';
+  const end = (request?.end_date || result?.end_date)?.slice(0, 10) || '未记录';
+  return [
+    ['请求区间', `${start} ~ ${end}`],
+    ['实际行情区间', `${coverage.first_date} ~ ${coverage.last_date}`],
+    ['行情条数', coverage.rows ?? '未记录'],
+    ['复权口径', coverage.adjustment && coverage.adjustment !== 'unknown' ? coverage.adjustment : '未记录'],
+    ...(coverage.has_edge_gap ? [['覆盖提示', '实际行情日期短于请求区间，边界可能遇到非交易日']] : []),
+  ];
+}
+
 const BACKTEST_METRIC_FIELDS = [
   'initial_capital',
   'final_value',

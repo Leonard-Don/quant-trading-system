@@ -35,7 +35,7 @@ import { getStrategyDetails, getStrategyName } from '../constants/strategies';
 import { formatCurrency, formatPercentage, getValueColor } from '../utils/formatting';
 import { getCurrencyCode } from '../utils/strategyDefaults';
 import { buildXlsx, XLSX_MIME_TYPE } from '../utils/xlsx';
-import { BACKTEST_SAMPLE_SOURCE, formatBacktestSource, normalizeBacktestResult } from '../utils/backtest';
+import { BACKTEST_SAMPLE_SOURCE, formatBacktestSource, getBacktestCoverageRows, normalizeBacktestResult } from '../utils/backtest';
 import { buildBacktestActionPosture, buildSignalExplanation } from '../utils/backtestResearch';
 import { buildMarketRegimeInsight } from '../utils/advancedBacktestLab';
 import {
@@ -100,6 +100,7 @@ const ResultsDisplay = ({ results, isRefreshing = false, onOpenHistoryRecord, on
   const normalizedResults = useMemo(() => normalizeBacktestResult(results), [results]);
   const source = normalizedResults.replay_inputs?.data?.source;
   const sourceLabel = formatBacktestSource(source);
+  const coverageRows = getBacktestCoverageRows(normalizedResults);
   const strategyDetails = useMemo(
     () => getStrategyDetails(normalizedResults.strategy),
     [normalizedResults.strategy]
@@ -417,6 +418,7 @@ const ResultsDisplay = ({ results, isRefreshing = false, onOpenHistoryRecord, on
 回测结果摘要
 ====================
 行情来源: ${sourceLabel}
+${coverageRows.map(([label, value]) => `${label}: ${value}`).join('\n')}
 总收益率: ${formatPercentage(normalizedResults.total_return)}
 年化收益率: ${formatPercentage(normalizedResults.annualized_return)}
 夏普比率: ${normalizedResults.sharpe_ratio?.toFixed(2) || '不适用'}
@@ -447,6 +449,9 @@ const ResultsDisplay = ({ results, isRefreshing = false, onOpenHistoryRecord, on
       let csvContent = '回测结果汇总\n';
       csvContent += '指标,数值\n';
       csvContent += `行情来源,"${sourceLabel.replaceAll('"', '""')}"\n`;
+      coverageRows.forEach(([label, value]) => {
+        csvContent += `${label},"${String(value).replaceAll('"', '""')}"\n`;
+      });
       csvContent += `总收益率,${(normalizedResults.total_return * 100).toFixed(2)}%\n`;
       csvContent += `年化收益率,${(normalizedResults.annualized_return * 100).toFixed(2)}%\n`;
       csvContent += `夏普比率,${normalizedResults.sharpe_ratio?.toFixed(2) || '不适用'}\n`;
@@ -487,6 +492,7 @@ const ResultsDisplay = ({ results, isRefreshing = false, onOpenHistoryRecord, on
         ['生成时间', new Date().toLocaleString()],
         ['标的', normalizedResults.symbol || ''],
         ['行情来源', sourceLabel],
+        ...coverageRows,
         ['币种', currencyCode],
         [],
         ['指标', '数值'],
@@ -669,6 +675,16 @@ const ResultsDisplay = ({ results, isRefreshing = false, onOpenHistoryRecord, on
                     <div className="workspace-section__description">先抓住收益、风险和最终价值，再决定要不要继续钻图表、执行细节和市场状态。</div>
                   </div>
                 </div>
+                {coverageRows.length > 0 && (
+                  <Alert
+                    type={normalizedResults.market_coverage?.has_edge_gap ? 'warning' : 'info'}
+                    showIcon
+                    title="行情覆盖"
+                    description={coverageRows.map(([label, value]) => (
+                      <div key={label}>{label}：{value}</div>
+                    ))}
+                  />
+                )}
                 {isNoTradeResult ? (
                   <div className="results-no-trade-state">
                     <Alert

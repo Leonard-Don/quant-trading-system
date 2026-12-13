@@ -19,7 +19,7 @@ from backend.app.services.backtest.market_snapshot import (
     sample_market_data,
 )
 from src.backtest.history import backtest_history
-from src.backtest.provenance import SAMPLE_SOURCE
+from src.backtest.provenance import SAMPLE_SOURCE, market_coverage
 from src.utils.data_validation import ensure_json_serializable
 
 router = APIRouter()
@@ -100,6 +100,11 @@ async def get_backtest_record(record_id: str):
     record = backtest_history.get_by_id(record_id)
     if not record:
         raise HTTPException(status_code=404, detail="Record not found")
+    result = record.get("result")
+    if isinstance(result, dict) and "market_coverage" not in result:
+        coverage = market_coverage(result)
+        if coverage is not None:
+            result["market_coverage"] = coverage
     return ensure_json_serializable({"success": True, "data": record})
 
 
@@ -140,7 +145,11 @@ def replay_backtest_record(record_id: str, snapshot: MarketSnapshot | None = Non
     original_version = record.get("code_version", "unknown")
     arguments = request.model_dump(exclude={"strategy"})
     results, _ = backtest_runtime.run_backtest_pipeline(
-        strategy_name=request.strategy, data=data, **arguments, **inputs["frictions"]
+        strategy_name=request.strategy,
+        data=data,
+        record_inputs=True,
+        **arguments,
+        **inputs["frictions"],
     )
     # Replay pins the saved rates and disables resolving today's market profile.
     if "ashare_frictions_applied" in original_result:

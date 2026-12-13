@@ -70,6 +70,9 @@ const DEFAULT_BATCH_EXPERIMENT_META = {
   description: '同一实验上下文下的多任务回测结果会集中展示在这里。',
 };
 
+const commonTaskValue = (tasks, key) =>
+  tasks.every((task) => task[key] === tasks[0]?.[key]) ? tasks[0]?.[key] : undefined;
+
 const buildDefaultParams = (strategy) =>
   Object.fromEntries(
     Object.entries(strategy?.parameters || {}).map(([key, config]) => [key, config.default])
@@ -90,8 +93,10 @@ export default function useAdvancedBacktestLab({ strategies, onImportTemplateToM
   // --- Core state ---
   const [batchLoading, setBatchLoading] = useState(false);
   const [walkLoading, setWalkLoading] = useState(false);
-  const [batchResult, setBatchResult] = useState(null);
-  const [walkResult, setWalkResult] = useState(null);
+  const [batchRun, setBatchRun] = useState(null);
+  const [walkRun, setWalkRun] = useState(null);
+  const batchResult = batchRun?.result ?? null;
+  const walkResult = walkRun?.result ?? null;
   const [benchmarkLoading, setBenchmarkLoading] = useState(false);
   const [portfolioLoading, setPortfolioLoading] = useState(false);
   const [marketRegimeLoading, setMarketRegimeLoading] = useState(false);
@@ -113,7 +118,7 @@ export default function useAdvancedBacktestLab({ strategies, onImportTemplateToM
   const [savedTemplates, setSavedTemplates] = useState([]);
   const [savedSnapshots, setSavedSnapshots] = useState([]);
   const [selectedSnapshotId, setSelectedSnapshotId] = useState('');
-  const [batchExperimentMeta, setBatchExperimentMeta] = useState(DEFAULT_BATCH_EXPERIMENT_META);
+  const batchExperimentMeta = batchRun?.meta ?? DEFAULT_BATCH_EXPERIMENT_META;
   const [batchPendingMeta, setBatchPendingMeta] = useState(null);
   const [importedMainDraftSummary, setImportedMainDraftSummary] = useState(null);
 
@@ -637,8 +642,7 @@ export default function useAdvancedBacktestLab({ strategies, onImportTemplateToM
       if (!response.success) {
         throw new Error(response.error || '批量回测失败');
       }
-      setBatchResult(response.data);
-      setBatchExperimentMeta(nextMeta);
+      setBatchRun({ payload, result: response.data, meta: nextMeta });
       message.success('批量实验已完成');
     } catch (error) {
       message.error(getApiErrorMessage(error, '批量实验失败'));
@@ -666,7 +670,7 @@ export default function useAdvancedBacktestLab({ strategies, onImportTemplateToM
         strategyDefinition: walkStrategyDefinition,
         density: optimizationDensity,
       });
-      const response = await runWalkForwardBacktest({
+      const payload = {
         symbol: values.symbol.trim().toUpperCase(),
         strategy: values.strategy,
         parameters: walkParams,
@@ -683,11 +687,12 @@ export default function useAdvancedBacktestLab({ strategies, onImportTemplateToM
         optimization_method: values.optimization_method || 'grid',
         optimization_budget: values.optimization_budget || undefined,
         monte_carlo_simulations: values.monte_carlo_simulations,
-      });
+      };
+      const response = await runWalkForwardBacktest(payload);
       if (!response.success) {
         throw new Error(response.error || '滚动前瞻分析失败');
       }
-      setWalkResult(response.data);
+      setWalkRun({ payload, result: response.data });
       message.success('滚动前瞻分析已完成');
     } catch (error) {
       message.error(getApiErrorMessage(error, '滚动前瞻分析失败'));
@@ -721,10 +726,10 @@ export default function useAdvancedBacktestLab({ strategies, onImportTemplateToM
     setBatchLoading(true);
     setBatchPendingMeta(meta);
     try {
-      const response = await runBatchBacktest({ ranking_metric: 'sharpe_ratio', tasks });
+      const payload = { ranking_metric: 'sharpe_ratio', tasks };
+      const response = await runBatchBacktest(payload);
       if (!response.success) throw new Error(response.error || '实验执行失败');
-      setBatchResult(response.data);
-      setBatchExperimentMeta(meta);
+      setBatchRun({ payload, result: response.data, meta });
       message.success(`${meta.title}已完成`);
     } catch (error) {
       message.error(getApiErrorMessage(error, '实验执行失败'));
@@ -896,23 +901,16 @@ export default function useAdvancedBacktestLab({ strategies, onImportTemplateToM
       return;
     }
     try {
-      const values = batchForm.getFieldsValue(true);
+      const { payload, meta } = batchRun;
+      const symbol = commonTaskValue(payload.tasks, 'symbol') || '多标的';
       const response = await saveAdvancedHistoryRecord({
         record_type: 'batch_backtest',
-        title: `批量回测 · ${String(values.symbol || '').toUpperCase()}`,
-        symbol: String(values.symbol || '').toUpperCase(),
+        title: `${meta.title} · ${symbol}`,
+        symbol,
         strategy: 'batch_backtest',
-        start_date: values.dateRange?.[0]?.format(DATE_FORMAT),
-        end_date: values.dateRange?.[1]?.format(DATE_FORMAT),
-        parameters: {
-          ranking_metric: values.ranking_metric,
-          top_n: values.top_n,
-          initial_capital: values.initial_capital,
-          commission: values.commission,
-          slippage: values.slippage,
-          strategies: values.strategies || [],
-          strategy_parameters: batchConfigs,
-        },
+        start_date: commonTaskValue(payload.tasks, 'start_date'),
+        end_date: commonTaskValue(payload.tasks, 'end_date'),
+        parameters: payload,
         metrics: {
           total_return: batchResult.summary?.average_return || 0,
           sharpe_ratio: batchResult.summary?.average_sharpe || 0,
@@ -920,7 +918,7 @@ export default function useAdvancedBacktestLab({ strategies, onImportTemplateToM
           successful: batchResult.summary?.successful || 0,
           average_return: batchResult.summary?.average_return || 0,
           average_sharpe: batchResult.summary?.average_sharpe || 0,
-          ranking_metric: batchResult.summary?.ranking_metric || values.ranking_metric || 'sharpe_ratio',
+          ranking_metric: batchResult.summary?.ranking_metric || payload.ranking_metric,
         },
         result: batchResult,
       });
@@ -937,7 +935,7 @@ export default function useAdvancedBacktestLab({ strategies, onImportTemplateToM
       return;
     }
     try {
-      const values = walkForm.getFieldsValue(true);
+      const { payload } = walkRun;
       const worstDrawdown = Math.min(
         0,
         ...(walkResult.window_results || []).map(
@@ -946,20 +944,12 @@ export default function useAdvancedBacktestLab({ strategies, onImportTemplateToM
       );
       const response = await saveAdvancedHistoryRecord({
         record_type: 'walk_forward',
-        title: `滚动前瞻分析 · ${String(values.symbol || '').toUpperCase()} · ${getStrategyName(values.strategy)}`,
-        symbol: String(values.symbol || '').toUpperCase(),
-        strategy: values.strategy,
-        start_date: values.dateRange?.[0]?.format(DATE_FORMAT),
-        end_date: values.dateRange?.[1]?.format(DATE_FORMAT),
-        parameters: {
-          initial_capital: values.initial_capital,
-          commission: values.commission,
-          slippage: values.slippage,
-          train_period: values.train_period,
-          test_period: values.test_period,
-          step_size: values.step_size,
-          strategy_parameters: walkParams,
-        },
+        title: `滚动前瞻分析 · ${payload.symbol} · ${getStrategyName(payload.strategy)}`,
+        symbol: payload.symbol,
+        strategy: payload.strategy,
+        start_date: payload.start_date,
+        end_date: payload.end_date,
+        parameters: payload,
         metrics: {
           total_return: walkResult.aggregate_metrics?.average_return || 0,
           sharpe_ratio: walkResult.aggregate_metrics?.average_sharpe || 0,
@@ -968,9 +958,9 @@ export default function useAdvancedBacktestLab({ strategies, onImportTemplateToM
           return_std: walkResult.aggregate_metrics?.return_std || 0,
           positive_windows: walkResult.aggregate_metrics?.positive_windows || 0,
           negative_windows: walkResult.aggregate_metrics?.negative_windows || 0,
-          train_period: walkResult.train_period || values.train_period,
-          test_period: walkResult.test_period || values.test_period,
-          step_size: walkResult.step_size || values.step_size,
+          train_period: walkResult.train_period ?? payload.train_period,
+          test_period: walkResult.test_period ?? payload.test_period,
+          step_size: walkResult.step_size ?? payload.step_size,
         },
         result: walkResult,
       });
@@ -986,12 +976,12 @@ export default function useAdvancedBacktestLab({ strategies, onImportTemplateToM
       message.warning('请先运行批量回测');
       return;
     }
-    const symbol = batchForm.getFieldsValue(true).symbol || 'batch';
+    const symbol = commonTaskValue(batchRun.payload.tasks, 'symbol') || 'multi_symbol';
     const dateStamp = new Date().toISOString().split('T')[0];
     const filename = `advanced_batch_${String(symbol).toUpperCase()}_${dateStamp}`;
     const formatted = formatBatchExperimentForExport(batchResult);
     if (format === 'json') {
-      exportToJSON(formatted, filename);
+      exportToJSON({ ...formatted, request: batchRun.payload }, filename);
     } else {
       exportToCSV(formatted.rankedResults.length ? formatted.rankedResults : formatted.allResults, `${filename}_results`);
       exportToCSV(formatted.summary, `${filename}_summary`, [
@@ -1007,12 +997,12 @@ export default function useAdvancedBacktestLab({ strategies, onImportTemplateToM
       message.warning('请先运行滚动前瞻分析');
       return;
     }
-    const symbol = walkForm.getFieldsValue(true).symbol || 'walk_forward';
+    const symbol = walkRun.payload.symbol;
     const dateStamp = new Date().toISOString().split('T')[0];
     const filename = `advanced_walk_forward_${String(symbol).toUpperCase()}_${dateStamp}`;
     const formatted = formatWalkForwardForExport(walkResult);
     if (format === 'json') {
-      exportToJSON(formatted, filename);
+      exportToJSON({ ...formatted, request: walkRun.payload }, filename);
     } else {
       exportToCSV(formatted.windows, `${filename}_windows`);
       exportToCSV(formatted.summary, `${filename}_summary`, [
