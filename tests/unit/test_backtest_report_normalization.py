@@ -1,6 +1,6 @@
 import pandas as pd
 
-from src.reporting.pdf_generator import PDFGenerator
+from src.reporting.pdf_generator import PDFGenerator, _risk_rows
 from src.utils.data_validation import ensure_json_serializable
 
 
@@ -23,6 +23,35 @@ def test_pdf_generator_uses_num_trades_alias_in_fallback_report():
     ).decode("utf-8")
 
     assert "总交易次数: 2" in content
+
+
+def test_pdf_report_distinguishes_missing_risk_metrics_from_zero():
+    result = {"metrics": {"volatility": 0.1551, "var_95": 0, "return_std": None}}
+    metrics = PDFGenerator()._resolve_metrics(result)
+
+    assert _risk_rows(result, metrics) == [
+        ["波动率", "15.51%"],
+        ["VaR (95%)", "0.00%"],
+        ["CVaR (95%)", "未记录"],
+        ["收益标准差", "未记录"],
+    ]
+
+
+def test_pdf_report_reads_optional_risk_metrics_from_legacy_shapes():
+    result = {
+        "cvar_95": "-0.067",
+        "performance_metrics": {"return_std": 0.013},
+        "risk_metrics": {"var_95": -0.042, "volatility": "NaN"},
+    }
+    metrics = PDFGenerator()._resolve_metrics(result)
+
+    assert _risk_rows(result, metrics) == [
+        ["波动率", "未记录"],
+        ["VaR (95%)", "-4.20%"],
+        ["CVaR (95%)", "-6.70%"],
+        ["收益标准差", "1.30%"],
+    ]
+    assert _risk_rows({}, {}) == []
 
 
 def test_pdf_generator_normalizes_trade_fields_for_rendering():

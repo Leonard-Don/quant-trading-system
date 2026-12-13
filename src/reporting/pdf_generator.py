@@ -6,6 +6,7 @@ PDF 报告生成服务
 import base64
 import io
 import logging
+import math
 from datetime import datetime
 from typing import Any
 
@@ -27,6 +28,36 @@ def _coverage_rows(result: dict[str, Any]) -> list[list[str]]:
     if coverage["has_edge_gap"]:
         rows.append(["覆盖提示", "实际行情日期短于请求区间，边界可能遇到非交易日"])
     return rows
+
+
+def _risk_rows(result: dict[str, Any], metrics: dict[str, Any]) -> list[list[str]]:
+    sources = (
+        metrics,
+        result,
+        result.get("performance_metrics"),
+        result.get("risk_metrics"),
+    )
+    rows = []
+    for field, label in (
+        ("volatility", "波动率"),
+        ("var_95", "VaR (95%)"),
+        ("cvar_95", "CVaR (95%)"),
+        ("return_std", "收益标准差"),
+    ):
+        formatted = "未记录"
+        for source in sources:
+            value = source.get(field) if isinstance(source, dict) else None
+            if value is None or isinstance(value, bool):
+                continue
+            try:
+                number = float(value)
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if math.isfinite(number):
+                formatted = f"{number:.2%}"
+                break
+        rows.append([label, formatted])
+    return rows if any(value != "未记录" for _, value in rows) else []
 
 
 # 尝试导入 PDF 库
@@ -245,17 +276,10 @@ class PDFGenerator:
             story.append(Spacer(1, 20))
 
             # 风险分析
-            if "risk_metrics" in backtest_result or "volatility" in metrics:
+            risk_rows = _risk_rows(backtest_result, metrics)
+            if risk_rows:
                 story.append(Paragraph("风险分析", self.styles["SectionTitle"]))
-                risk_data = [
-                    ["风险指标", "数值"],
-                    ["波动率", f"{metrics.get('volatility', 0) * 100:.2f}%"],
-                    ["VaR (95%)", f"{metrics.get('var_95', 0) * 100:.2f}%"],
-                    ["CVaR (95%)", f"{metrics.get('cvar_95', 0) * 100:.2f}%"],
-                    ["收益标准差", f"{metrics.get('return_std', 0) * 100:.2f}%"],
-                ]
-
-                risk_table = Table(risk_data, colWidths=[200, 200])
+                risk_table = Table([["风险指标", "数值"], *risk_rows], colWidths=[200, 200])
                 risk_table.setStyle(
                     TableStyle(
                         [
