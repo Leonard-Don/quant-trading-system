@@ -46,6 +46,7 @@ vi.mock('antd', () => {
       );
     },
     Spin: () => <div>Spin</div>,
+    Alert: ({ title }) => <div role="alert">{title}</div>,
     Space: ({ children }) => <div>{children}</div>,
     Tag: ({ children }) => <span>{children}</span>,
     Typography: {
@@ -126,6 +127,24 @@ describe('BacktestDashboard', () => {
     );
 
     expect(await screen.findByText('AdvancedBacktestLab')).toBeInTheDocument();
+  });
+
+  test('shows the executed sample beside the draft configuration', () => {
+    render(
+      <BacktestDashboard
+        strategies={[{ name: 'moving_average' }]}
+        onSubmit={jest.fn()}
+        loading={false}
+        results={{
+          symbol: 'DEMO',
+          strategy: 'buy_and_hold',
+          replay_inputs: { data: { source: 'synthetic_demo' } },
+        }}
+      />
+    );
+
+    expect(screen.getByText('本次离线样本 · DEMO / 买入持有')).toBeInTheDocument();
+    expect(screen.getByText('StrategyForm')).toBeInTheDocument();
   });
 
   test('returns to the main backtest tab when importing a template from advanced experiments', async () => {
