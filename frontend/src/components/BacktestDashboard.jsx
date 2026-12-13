@@ -1,5 +1,5 @@
 import { Suspense, useMemo } from 'react';
-import { Spin, Tabs, Tag, Typography } from 'antd';
+import { Alert, Spin, Tabs, Tag, Typography } from 'antd';
 import { Panel } from '../design/components';
 import { BarChartOutlined, HistoryOutlined, ExperimentOutlined, PieChartOutlined, GlobalOutlined, DeploymentUnitOutlined } from '@ant-design/icons';
 import StrategyForm from './StrategyForm';
@@ -9,6 +9,8 @@ import BacktestDataHealthPanel from './BacktestDataHealthPanel';
 import { useAppUrlState } from '../hooks/useAppUrlState';
 import { buildAppUrl, navigateToAppUrl, sanitizeParamsForView } from '../utils/researchContext';
 import { saveAdvancedExperimentIntent } from '../utils/backtestWorkspace';
+import { BACKTEST_SAMPLE_SOURCE } from '../utils/backtest';
+import { getStrategyName } from '../constants/strategies';
 import lazyWithRetry from '../utils/lazyWithRetry';
 
 // Lazy load history component to keep initial bundle size small
@@ -179,6 +181,13 @@ const BacktestDashboard = ({ strategies, height, onSubmit, loading, results }) =
                 <BacktestDataHealthPanel />
             </div>
             <div className="backtest-main-stage__config">
+                {!loading && results?.replay_inputs?.data?.source === BACKTEST_SAMPLE_SOURCE && (
+                    <Alert
+                        type="info"
+                        showIcon
+                        title={`本次离线样本 · ${results.symbol} / ${getStrategyName(results.strategy)}`}
+                    />
+                )}
                 <StrategyForm
                     strategies={strategies}
                     onSubmit={onSubmit}

@@ -4,6 +4,7 @@ import { Panel } from '../design/components';
 import {
     HistoryOutlined,
     FilePdfOutlined,
+    DownloadOutlined,
     DeleteOutlined,
     ReloadOutlined,
     EyeOutlined,
@@ -19,6 +20,7 @@ import {
     downloadBacktestReport,
 } from '../services/api';
 import { formatCurrency, formatPercentage, getValueColor } from '../utils/formatting';
+import { exportToJSON } from '../utils/export';
 import { BACKTEST_SAMPLE_SOURCE, formatBacktestSource, getBacktestCoverageRows, normalizeBacktestResult } from '../utils/backtest';
 import { useSafeMessageApi } from '../utils/messageApi';
 import { getStrategyName, getStrategyParameterLabel, STRATEGY_NAMES } from '../constants/strategies';
@@ -103,6 +105,14 @@ const areHistoryFiltersEqual = (left, right) => (
     && (left?.strategy || '') === (right?.strategy || '')
     && (left?.recordType || '') === (right?.recordType || '')
 );
+
+const normalizeHistoryRecord = (record) => {
+    if (record.record_type && record.record_type !== 'backtest') {
+        return record;
+    }
+    const result = normalizeBacktestResult(record.result || { ...record.metrics, metrics: record.metrics });
+    return { ...record, result, metrics: result.metrics };
+};
 
 const hasDetailedMetrics = (record) => {
     if (!record) {
@@ -218,15 +228,7 @@ const BacktestHistory = ({ highlightRecordId = '' }) => {
         try {
             const response = await getBacktestRecord(recordId);
             if (response?.success && response.data) {
-                const record = response.data;
-                const normalizedResult = normalizeBacktestResult(
-                    record.result || { ...record.metrics, metrics: record.metrics }
-                );
-                return {
-                    ...record,
-                    result: normalizedResult,
-                    metrics: normalizedResult.metrics,
-                };
+                return normalizeHistoryRecord(response.data);
             }
             throw new Error(response?.error || '获取详情失败');
         } catch (error) {
@@ -290,18 +292,7 @@ const BacktestHistory = ({ highlightRecordId = '' }) => {
         ));
     }, [locationFilters]);
 
-    const normalizedHistory = useMemo(() => (
-        history.map((record) => {
-            const normalizedResult = normalizeBacktestResult(
-                record.result || { ...record.metrics, metrics: record.metrics }
-            );
-            return {
-                ...record,
-                result: normalizedResult,
-                metrics: normalizedResult.metrics,
-            };
-        })
-    ), [history]);
+    const normalizedHistory = useMemo(() => history.map(normalizeHistoryRecord), [history]);
 
     useEffect(() => {
         const openHighlightedRecord = async () => {
@@ -448,7 +439,7 @@ const BacktestHistory = ({ highlightRecordId = '' }) => {
         try {
             const detailedRecord = !needsRecordDetails(record)
                 ? record
-                : (await fetchRecordDetails(record.id)) || record;
+                : await fetchRecordDetails(record.id);
             if (!detailedRecord) {
                 return;
             }
@@ -485,6 +476,15 @@ const BacktestHistory = ({ highlightRecordId = '' }) => {
         } finally {
             setDownloadingId(null);
         }
+    };
+
+    const handleDownloadExperiment = (record) => {
+        const { id, record_type, title, symbol, strategy, timestamp,
+            start_date, end_date, parameters, metrics, result } = record;
+        exportToJSON({
+            id, record_type, title, symbol, strategy, timestamp,
+            start_date, end_date, parameters, metrics, result,
+        }, `experiment_${id}`);
     };
 
     const columns = [
@@ -563,7 +563,7 @@ const BacktestHistory = ({ highlightRecordId = '' }) => {
                             onClick={() => handleViewDetails(record)}
                         />
                     </Tooltip>
-                    <Tooltip title="下载PDF报告">
+                    {(record.record_type || 'backtest') === 'backtest' && <Tooltip title="下载PDF报告">
                         <Button
                             type="primary"
                             shape="circle"
@@ -571,9 +571,8 @@ const BacktestHistory = ({ highlightRecordId = '' }) => {
                             size="small"
                             onClick={() => handleDownloadReport(record)}
                             loading={downloadingId === record.id}
-                            disabled={(record.record_type || 'backtest') !== 'backtest'}
                         />
-                    </Tooltip>
+                    </Tooltip>}
                     <Popconfirm
                         title="确定删除这条记录吗?"
                         onConfirm={() => handleDelete(record.id)}
@@ -868,7 +867,7 @@ const BacktestHistory = ({ highlightRecordId = '' }) => {
                 <div className="workspace-section__header">
                     <div>
                         <div className="workspace-section__title">历史记录与复盘</div>
-                        <div className="workspace-section__description">可查看详情、复跑和下载报告。离线合成样本单独计数，不计入研究收益和策略覆盖。</div>
+                        <div className="workspace-section__description">可复跑单次回测、下载 PDF，或从详情导出高级实验 JSON。离线合成样本单独计数，不计入研究收益和策略覆盖。</div>
                     </div>
                     <Button
                         icon={<ReloadOutlined />}
@@ -1054,7 +1053,7 @@ const BacktestHistory = ({ highlightRecordId = '' }) => {
                             <Button disabled={replayingId !== null}>导入行情快照并复跑</Button>
                         </Upload>
                     ),
-                    selectedRecord && (
+                    selectedRecord && selectedRecordType === 'backtest' && (
                         <Button
                             key="download"
                             type="primary"
@@ -1063,6 +1062,18 @@ const BacktestHistory = ({ highlightRecordId = '' }) => {
                             loading={downloadingId === selectedRecord.id}
                         >
                             下载报告
+                        </Button>
+                    ),
+                    selectedRecord?.result && !selectedRecord.summary_only
+                    && (selectedRecordType === 'batch_backtest' || selectedRecordType === 'walk_forward') && (
+                        <Button
+                            key="download-experiment"
+                            aria-label="导出实验 JSON"
+                            type="primary"
+                            icon={<DownloadOutlined />}
+                            onClick={() => handleDownloadExperiment(selectedRecord)}
+                        >
+                            导出实验 JSON
                         </Button>
                     )
                 ]}

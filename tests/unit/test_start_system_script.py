@@ -170,6 +170,9 @@ def _foreground_env(tmp_path: Path, python_bin: Path, calls: Path) -> dict[str, 
     for command in ("node", "npm"):
         _make_executable(fake_bin / command)
     _write_executable(fake_bin / "sleep", "#!/usr/bin/env bash\n/bin/sleep 0.02\n")
+    # The fake servers never listen. Other local applications must not influence
+    # which part of the startup path these tests exercise.
+    _write_executable(fake_bin / "lsof", "#!/usr/bin/env bash\nexit 1\n")
 
     curl_count = tmp_path / "curl-count"
     _write_executable(

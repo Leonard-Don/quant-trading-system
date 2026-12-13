@@ -5,6 +5,7 @@ import ResultsDisplay from '../components/ResultsDisplay';
 import BacktestHistory from '../components/BacktestHistory';
 import useAdvancedBacktestLab from '../hooks/useAdvancedBacktestLab';
 import dayjs from '../utils/dayjs';
+import { exportToJSON } from '../utils/export';
 import {
   getBacktestHistory,
   getBacktestHistoryStats,
@@ -29,6 +30,7 @@ vi.mock('../services/api', () => ({
 }));
 
 vi.mock('../components/PerformanceChart', () => ({ default: () => <div>PerformanceChart</div> }));
+vi.mock('../utils/export', { spy: true });
 vi.mock('../components/DrawdownChart', () => ({ default: () => <div>DrawdownChart</div> }));
 vi.mock('../components/MonthlyHeatmap', () => ({ default: () => <div>MonthlyHeatmap</div> }));
 vi.mock('../components/RiskRadar', () => ({ default: () => <div>RiskRadar</div> }));
@@ -812,6 +814,19 @@ describe('BacktestHistory', () => {
       expect(screen.queryByText('组合净值回放')).not.toBeInTheDocument();
       expect(screen.queryByText('交易明细')).not.toBeInTheDocument();
     });
+    expect(screen.queryByText('下载报告')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '导出实验 JSON' }));
+    expect(exportToJSON).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: 'advanced-1',
+        record_type: 'batch_backtest',
+        parameters: { ranking_metric: 'sharpe_ratio' },
+        metrics: { total_return: 0.08, sharpe_ratio: 1.1, total_tasks: 2, successful: 2 },
+        result: expect.not.objectContaining({ equity_curve: expect.anything() }),
+      }),
+      'experiment_advanced-1',
+    );
+    expect(downloadBacktestReport).not.toHaveBeenCalled();
   });
 });
 
