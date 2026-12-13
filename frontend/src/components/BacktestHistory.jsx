@@ -22,7 +22,7 @@ import {
 import { formatCurrency, formatPercentage, getValueColor } from '../utils/formatting';
 import { exportToJSON } from '../utils/export';
 import { BACKTEST_SAMPLE_SOURCE, formatBacktestSource, getBacktestCoverageRows, normalizeBacktestResult } from '../utils/backtest';
-import { useSafeMessageApi } from '../utils/messageApi';
+import { getApiErrorMessage, useSafeMessageApi } from '../utils/messageApi';
 import { getStrategyName, getStrategyParameterLabel, STRATEGY_NAMES } from '../constants/strategies';
 import { useAppUrlState } from '../hooks/useAppUrlState';
 import { replaceAppUrl } from '../utils/appUrlState';
@@ -130,8 +130,8 @@ const needsRecordDetails = (record) => {
     if (!record) {
         return true;
     }
-    if (record.summary_only) {
-        return true;
+    if (typeof record.summary_only === 'boolean') {
+        return record.summary_only;
     }
 
     const recordType = record.record_type || 'backtest';
@@ -228,12 +228,12 @@ const BacktestHistory = ({ highlightRecordId = '' }) => {
         try {
             const response = await getBacktestRecord(recordId);
             if (response?.success && response.data) {
-                return normalizeHistoryRecord(response.data);
+                return normalizeHistoryRecord({ ...response.data, summary_only: false });
             }
             throw new Error(response?.error || '获取详情失败');
         } catch (error) {
             console.error('Failed to fetch backtest record:', error);
-            message.error(error.userMessage || error.message || '无法获取回测详情');
+            message.error(`回测详情加载失败：${getApiErrorMessage(error, '无法读取记录')}。请重试。`);
             return null;
         } finally {
             setDetailLoading(false);
@@ -302,7 +302,7 @@ const BacktestHistory = ({ highlightRecordId = '' }) => {
             const existing = normalizedHistory.find((record) => record.id === highlightRecordId);
             const record = existing && !needsRecordDetails(existing)
                 ? existing
-                : (await fetchRecordDetails(highlightRecordId)) || existing;
+                : await fetchRecordDetails(highlightRecordId);
             if (record) {
                 setSelectedRecord(record);
                 setDetailVisible(true);
@@ -393,7 +393,7 @@ const BacktestHistory = ({ highlightRecordId = '' }) => {
     const handleViewDetails = async (record) => {
         const detailedRecord = !needsRecordDetails(record)
             ? record
-            : (await fetchRecordDetails(record.id)) || record;
+            : await fetchRecordDetails(record.id);
         if (!detailedRecord) {
             return;
         }
@@ -457,7 +457,7 @@ const BacktestHistory = ({ highlightRecordId = '' }) => {
 
             const response = await downloadBacktestReport(reportData);
 
-            if (response?.blob) {
+            if (response?.blob?.size && response.contentType?.split(';')[0] === 'application/pdf') {
                 const link = document.createElement('a');
                 const objectUrl = URL.createObjectURL(response.blob);
                 link.href = objectUrl;
@@ -468,11 +468,12 @@ const BacktestHistory = ({ highlightRecordId = '' }) => {
                 URL.revokeObjectURL(objectUrl);
                 message.success('报告已下载');
             } else {
-                message.error('生成报告失败');
+                message.error('PDF 下载失败：服务器未返回有效的 PDF。请重试。');
             }
         } catch (error) {
             console.error('Download report failed:', error);
-            message.error('下载报告失败');
+            const reason = getApiErrorMessage(error, '无法生成报告');
+            message.error(`PDF 下载失败：${reason}。请重试。`);
         } finally {
             setDownloadingId(null);
         }
@@ -559,6 +560,7 @@ const BacktestHistory = ({ highlightRecordId = '' }) => {
                             type="default"
                             shape="circle"
                             icon={<EyeOutlined />}
+                            aria-label="查看详情"
                             size="small"
                             onClick={() => handleViewDetails(record)}
                         />
@@ -568,6 +570,7 @@ const BacktestHistory = ({ highlightRecordId = '' }) => {
                             type="primary"
                             shape="circle"
                             icon={<FilePdfOutlined />}
+                            aria-label="下载 PDF 报告"
                             size="small"
                             onClick={() => handleDownloadReport(record)}
                             loading={downloadingId === record.id}
