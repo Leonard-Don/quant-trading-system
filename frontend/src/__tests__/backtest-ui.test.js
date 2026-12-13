@@ -1,5 +1,6 @@
 import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom';
+import { App as AntdApp } from 'antd';
 
 import ResultsDisplay from '../components/ResultsDisplay';
 import BacktestHistory from '../components/BacktestHistory';
@@ -399,6 +400,34 @@ describe('BacktestHistory', () => {
     expect(comparison.getByRole('row', { name: '收益率 15.00% 0.00%' })).toBeInTheDocument();
     expect(comparison.getByRole('row', { name: '年化收益率 - -' })).toBeInTheDocument();
     expect(getBacktestRecord).not.toHaveBeenCalled();
+  });
+
+  test('keeps a failed history detail closed and retries from the list', async () => {
+    const summary = {
+      id: 'old-record', symbol: 'AAPL', strategy: 'buy_and_hold',
+      timestamp: '2024-01-02T00:00:00Z', metrics: { total_return: 0.1 }, summary_only: true,
+    };
+    getBacktestHistory.mockResolvedValue({ success: true, total: 1, data: [summary] });
+    getBacktestRecord
+      .mockRejectedValueOnce({ userMessage: '请求超时，请检查网络连接' })
+      .mockResolvedValueOnce({
+        success: true,
+        data: { ...summary, summary_only: false, result: { metrics: { total_return: 0.1 } } },
+      });
+    downloadBacktestReport.mockRejectedValueOnce({ userMessage: '服务器繁忙' });
+    render(<AntdApp><BacktestHistory /></AntdApp>);
+
+    const openDetails = await screen.findByRole('button', { name: '查看详情' });
+    fireEvent.click(openDetails);
+    expect(await screen.findByText(/回测详情加载失败.*请求超时.*重试/)).toBeInTheDocument();
+    expect(screen.queryByText('回测详情')).not.toBeInTheDocument();
+
+    fireEvent.click(openDetails);
+    const dialog = (await screen.findByText('回测详情')).closest('[role="dialog"]');
+    fireEvent.click(within(dialog).getByRole('button', { name: /下载报告/ }));
+    expect(await screen.findByText(/PDF 下载失败.*服务器繁忙.*重试/)).toBeInTheDocument();
+    expect(getBacktestRecord).toHaveBeenCalledTimes(2);
+    expect(dialog).toBeInTheDocument();
   });
 
   test('downloads report through blob response', async () => {
